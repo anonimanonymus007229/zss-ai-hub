@@ -43,7 +43,7 @@ func CachedQuota(p manager.Profile) bool {
 	if p.Quota == nil {
 		return false
 	}
-	if p.Live == nil || p.Status != "saved" || p.Health == "stale" || p.Health == "refresh_needed" {
+	if p.Live == nil || p.Status != "saved" || p.Health == "stale" || p.Health == "deferred" || p.Health == "refresh_needed" {
 		return true
 	}
 	return p.Live.CheckedAt.After(p.Quota.ObservedAt) || p.Live.HTTPStatus >= 300 ||
@@ -117,7 +117,7 @@ func HealthLabel(p manager.Profile, now time.Time) string {
 		return fmt.Sprintf("HTTP %d", p.Live.HTTPStatus)
 	}
 	switch p.Health {
-	case "ready", "stale", "depleted", "cooldown":
+	case "ready", "deferred", "stale", "depleted", "cooldown":
 		return QuotaLabel(p, now)
 	case "pending", "unsupported", "unavailable", "forbidden":
 		return p.Health

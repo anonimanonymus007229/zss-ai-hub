@@ -58,7 +58,7 @@ func (m *Manager) rename(ctx context.Context, lookup profileLookup, target, newN
 		return Profile{}, err
 	}
 	r.Name = newName
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }
 
 // Remove hides a standby profile from normal manager operations. Keeping its
@@ -147,7 +147,7 @@ func (m *Manager) setRemoved(ctx context.Context, name, id string, remove bool) 
 	if err := tx.Commit(); err != nil {
 		return Profile{}, err
 	}
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }
 
 // RemovedAccounts lists recoverable registrations without opening the homes.

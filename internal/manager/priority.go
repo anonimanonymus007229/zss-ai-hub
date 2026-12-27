@@ -44,5 +44,5 @@ func (m *Manager) setPriority(ctx context.Context, lookup profileLookup, target 
 		return Profile{}, err
 	}
 	r.Priority = priority
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }

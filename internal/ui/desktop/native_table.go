@@ -259,6 +259,12 @@ func (ui *nativeUI) detailsPanel(gtx layout.Context) layout.Dimensions {
 	available := ui.busy == ""
 	dims := surface(gtx, ui.bar, ui.bar, 0, padded(14, 11, func(gtx layout.Context) layout.Dimensions {
 		detail := nativeTitle(p.Provider) + "   ·   " + p.roleLabel() + "   ·   " + p.healthLabel(gtx.Now)
+		if p.QueuePosition > 0 {
+			detail += fmt.Sprintf("   ·   Queue #%d", p.QueuePosition)
+			if p.Live != nil && ui.data.MonitorStatus == "running" && p.Live.NextCheckAt.After(gtx.Now) {
+				detail += "   ·   Check in " + nativeDuration(p.Live.NextCheckAt.Sub(gtx.Now))
+			}
+		}
 		if p.Quota != nil && p.Quota.Plan != "" {
 			detail += "   ·   " + nativeTitle(p.Quota.Plan)
 		}

@@ -79,15 +79,11 @@ func (m *Manager) registerDirectories(tx *sql.Tx) error {
 
 // Accounts returns the last observations without opening provider files.
 func (m *Manager) Accounts() ([]Profile, error) {
-	records, err := m.records(m.db, false)
+	s, err := m.readProfileSnapshot(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	profiles := make([]Profile, 0, len(records))
-	for _, r := range records {
-		profiles = append(profiles, r.display())
-	}
-	return profiles, nil
+	return s.profiles(), nil
 }
 
 // SetEnabled changes launch policy without reading credentials or changing
@@ -139,7 +135,7 @@ func (m *Manager) updateEnabled(ctx context.Context, lookup profileLookup, targe
 		return Profile{}, err
 	}
 	r.Enabled, r.CooldownUntil = enabled, nil
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }
 
 // CheckAccounts refreshes local observations. No provider process or network
@@ -154,7 +150,6 @@ func (m *Manager) CheckAccounts(ctx context.Context) ([]Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	profiles := make([]Profile, 0, len(records))
 	for _, r := range records {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -163,9 +158,13 @@ func (m *Manager) CheckAccounts(ctx context.Context) ([]Profile, error) {
 		if err := r.saveObservation(tx); err != nil {
 			return nil, err
 		}
-		profiles = append(profiles, r.display())
 	}
-	return profiles, tx.Commit()
+	// Credential changes may have invalidated quota rows in this transaction.
+	s, err := m.profileSnapshot(ctx, tx, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return s.profiles(), tx.Commit()
 }
 
 func (m *Manager) Launch(ctx context.Context, ref string, args []string, terminal Terminal) error {
@@ -251,5 +250,5 @@ func (m *Manager) setHold(ctx context.Context, lookup profileLookup, target stri
 		return Profile{}, err
 	}
 	r.CooldownUntil = until
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }

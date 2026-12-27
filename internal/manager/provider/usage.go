@@ -118,6 +118,8 @@ type Families struct {
 	Primary                string
 	Alternate              string
 	DeferOnWeeklyDepletion bool
+	// The primary quota can drive a single-active standby refresh queue.
+	AdaptiveStandbyRefresh bool
 	// Use the adapter's combined family balance for named pool rules.
 	// This requires the same windows as direct family selection.
 	CombinedPoolLimits bool

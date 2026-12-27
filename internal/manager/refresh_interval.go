@@ -85,5 +85,5 @@ func (m *Manager) setRefreshInterval(ctx context.Context, lookup profileLookup, 
 	if err := tx.Commit(); err != nil {
 		return Profile{}, err
 	}
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }

@@ -100,6 +100,14 @@ func checkAdvice(p manager.Profile, now time.Time) string {
 	if p.WeeklyStartDue {
 		return "Weekly reset keeps moving. F3 > Start weekly windows."
 	}
+	if p.Live != nil && p.Live.NextCheckAt.After(now) {
+		if p.Live.DeferredFor == "standby" && p.QueuePosition > 0 {
+			return fmt.Sprintf("Queue #%d. U to check now.", p.QueuePosition)
+		}
+		if p.Live.DeferredFor == "short_reset" {
+			return "5h quota empty. Wait for reset."
+		}
+	}
 	if p.Provider == agyID {
 		switch p.Health {
 		case "forbidden":
@@ -158,7 +166,7 @@ func checkAdvice(p manager.Profile, now time.Time) string {
 			return "Quota left in the 5h window."
 		}
 		return "V quota pools   ! check details"
-	case "pending", "stale", "credentials_rotated":
+	case "pending", "deferred", "stale", "credentials_rotated":
 		return "Press U for a new usage check."
 	default:
 		return "Check failed. Press U to retry."
@@ -228,6 +236,9 @@ func (d *dashboard) checkLines(p manager.Profile, now time.Time, width int) []st
 		}
 	}
 	add("Advice", checkAdvice(p, now))
+	if p.QueuePosition > 0 {
+		add("Projected standby", fmt.Sprintf("#%d", p.QueuePosition))
+	}
 	if l := p.Live; l != nil {
 		attempt := utcStamp(&l.CheckedAt)
 		if l.HTTPStatus >= 100 && l.HTTPStatus <= 599 {
@@ -243,6 +254,9 @@ func (d *dashboard) checkLines(p manager.Profile, now time.Time, width int) []st
 		}
 		if d.showSchedule() && !l.NextCheckAt.IsZero() && p.Enabled {
 			add("Next check due", utcStamp(&l.NextCheckAt))
+			if l.FreshUntil != nil && l.FreshUntil.Before(l.NextCheckAt) {
+				add("Quota fresh until", utcStamp(l.FreshUntil))
+			}
 		}
 	} else {
 		add("Last usage attempt", "No usage check yet.")

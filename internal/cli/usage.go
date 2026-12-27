@@ -247,7 +247,7 @@ func accountLabel(p manager.Profile) string {
 		return fmt.Sprintf("%s (on hold) · HTTP %d", role, p.Live.HTTPStatus)
 	}
 	switch p.Health {
-	case "ready", "stale", "depleted", "cooldown":
+	case "ready", "deferred", "stale", "depleted", "cooldown":
 		return role + " (" + ui.QuotaLabel(p, time.Now()) + ")"
 	case "pending":
 		return role + " (pending)"
@@ -294,6 +294,13 @@ func printUsage(out io.Writer, p manager.Profile) error {
 			fmt.Fprintf(&buf, "  Next check due %s", usageTime(live.NextCheckAt))
 		}
 		buf.WriteByte('\n')
+		if p.QueuePosition > 0 {
+			fmt.Fprintf(&buf, "  Projected standby #%d", p.QueuePosition)
+			if live.FreshUntil != nil && live.FreshUntil.Before(live.NextCheckAt) {
+				fmt.Fprintf(&buf, "  Quota fresh until %s", usageTime(*live.FreshUntil))
+			}
+			buf.WriteByte('\n')
+		}
 	}
 	if q := p.Quota; q != nil {
 		label := "Quota"

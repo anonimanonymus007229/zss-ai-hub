@@ -198,7 +198,9 @@ func (m *Manager) proxyProfile(q rowQuerier, ref string) (record, error) {
 	return record{}, ErrProfileUnavailable
 }
 
-const proxyAssignmentColumns = `COALESCE(a.mode,'direct'),COALESCE(p.name,''),CASE
+const proxyAssignmentColumns = `COALESCE(a.mode,'direct'),COALESCE(p.name,''),` + proxyAvailability
+
+const proxyAvailability = `CASE
 	WHEN a.mode IS NULL THEN 1
 	WHEN a.mode='dynamic' THEN EXISTS(SELECT 1 FROM outbound_proxies WHERE pool='dynamic' AND enabled=1 AND retry_at<=?)
 	ELSE COALESCE(p.enabled=1 AND p.retry_at<=?,0) END`

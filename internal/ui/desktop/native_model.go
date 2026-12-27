@@ -67,6 +67,7 @@ type nativeAccount struct {
 	Health        string       `json:"health"`
 	Enabled       bool         `json:"enabled"`
 	Priority      bool         `json:"priority"`
+	QueuePosition int          `json:"queue_position"`
 	Active        bool         `json:"active"`
 	Next          bool         `json:"next"`
 	Eligible      bool         `json:"eligible"`
@@ -76,7 +77,8 @@ type nativeAccount struct {
 }
 
 type nativeLive struct {
-	CheckedAt time.Time `json:"checked_at"`
+	CheckedAt   time.Time `json:"checked_at"`
+	NextCheckAt time.Time `json:"next_check_at"`
 }
 
 type nativeQuota struct {
@@ -178,7 +180,7 @@ func nativeTitle(s string) string {
 
 func (p nativeAccount) problem() bool {
 	switch p.Label {
-	case "", "ready", "pending", "cooldown", "depleted", "stale", "refresh needed", "unsupported", "disabled":
+	case "", "ready", "pending", "cooldown", "depleted", "deferred", "stale", "refresh needed", "unsupported", "disabled":
 		return false
 	}
 	return p.Enabled

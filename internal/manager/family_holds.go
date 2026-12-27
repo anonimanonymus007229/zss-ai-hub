@@ -64,7 +64,7 @@ func (m *Manager) SetFamilyHold(ctx context.Context, target, family string, dura
 	if err := tx.Commit(); err != nil {
 		return Profile{}, err
 	}
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }
 
 func writeFamilyHold(ctx context.Context, tx *sql.Tx, id, family string, until time.Time) error {

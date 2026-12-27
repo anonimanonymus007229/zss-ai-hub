@@ -8,9 +8,9 @@ import (
 	"zss.local/zai/internal/manager/provider"
 )
 
-// A confirmed 429 may arrive after a standby's reset but before the monitor
-// checks it. A reset authorizes a check only. The original rejection and the
-// refreshed observations must still pass ordinary relay selection afterward.
+// A confirmed 429 may arrive after a reset or queue promotion, before the
+// monitor checks the standby. Either event authorizes a check only. The
+// original rejection and fresh observation must still pass relay selection.
 type relayReset struct {
 	rejected time.Time
 	policy   SwitchPolicy
@@ -22,9 +22,14 @@ func (s relayReset) current(target RelayBinding, r record, activation int64) boo
 		r.Relay.Health == RelayQuotaExhausted && r.Relay.CheckedAt.Equal(s.rejected)
 }
 
-func (m *Manager) resetStandbyDue(r record, now time.Time) bool {
+func (m *Manager) relayStandbyDue(r record, policy SwitchPolicy, now time.Time) bool {
 	if r.Active || !r.Enabled || r.busy(now) || r.cooling(now) || r.familyHeld(r.PrimaryFamily(), now) || !r.relayLoginValid(m.provider, now) {
 		return false
+	}
+	// A succession of failures can consume both fresh standbys in one
+	// monitor tick. Only recheck within the ordinary deferral window.
+	if m.adaptiveRefresh(policy) && r.cachedStandby(policy, now) && now.Sub(r.Live.CheckedAt) <= distantRefreshInterval {
+		return true
 	}
 	live, q := r.Live, r.Quota
 	if live == nil || q == nil || !live.CheckedAt.Equal(q.ObservedAt) ||
@@ -68,7 +73,7 @@ func (m *Manager) refreshRelayStandbys(ctx context.Context, target RelayBinding,
 			return ErrUsageDiscarded
 		}
 		policy, err := m.readPolicy(tx)
-		if err != nil || policy != reset.policy || !m.resetStandbyDue(r, time.Now()) {
+		if err != nil || policy != reset.policy || !m.relayStandbyDue(r, policy, time.Now()) {
 			return ErrUsageDiscarded
 		}
 		requireProxy, err := m.retryNeedsProxy(ctx, tx, target, policy)

@@ -65,38 +65,52 @@ func (r record) scheduledCheckAt(now time.Time) time.Time {
 }
 
 func (m *Manager) dueProfile(ctx context.Context, tx *sql.Tx, now time.Time) (record, error) {
-	// Keep due relay rechecks ahead of the standby backlog even after a
-	// switch. Ordinary active checks get priority at most once a minute.
-	rows, err := tx.QueryContext(ctx, profileQuery+`
-		AND p.enabled=1 AND p.removed_at IS NULL
+	// Most ticks have no expired observations. Avoid loading quota JSON or
+	// inspecting the relay lease until a check could actually be due.
+	var pending bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM profiles p
+		LEFT JOIN live_checks l ON l.profile_id=p.id
+		LEFT JOIN usage_jobs j ON j.profile_id=p.id
+		LEFT JOIN settings hint ON hint.key=p.provider||'.weekly_reset_hint'
+		WHERE p.provider=? AND p.enabled=1 AND p.removed_at IS NULL
 		AND (p.cooldown_until IS NULL OR julianday(p.cooldown_until)<=julianday(?))
 		AND (l.next_check_at IS NULL OR julianday(l.next_check_at)<=julianday(?)
 			OR julianday(l.checked_at)>julianday(?)
 			OR (l.health='ready' AND julianday(l.checked_at)<=julianday(hint.value)))
 		AND (j.expires_at IS NULL OR julianday(j.expires_at)<=julianday(?))
-		ORDER BY CASE
-			WHEN a.profile_id IS NOT NULL AND
-				(l.checked_at IS NULL OR julianday(l.checked_at)<=julianday(?,'-1 minute')) THEN 0
-			WHEN l.checked_at=rc.checked_at AND julianday(l.next_check_at)<julianday(l.checked_at,'+1 minute') THEN 1
-			ELSE 2 END,
-			julianday(l.next_check_at), a.profile_id IS NULL, p.name`, m.provider.ID(), now, now, now, now, now)
+	)`, m.provider.ID(), now, now, now, now).Scan(&pending)
 	if err != nil {
 		return record{}, err
 	}
-	defer rows.Close()
-	var sample record
-	for rows.Next() {
-		r, err := scanRecord(m.provider, rows)
-		if err != nil {
-			return record{}, err
+	if !pending {
+		return record{}, sql.ErrNoRows
+	}
+	s, err := m.profileSnapshot(ctx, tx, now)
+	if err != nil {
+		return record{}, err
+	}
+	var best, sample record
+	var priority int
+	var earliest time.Time
+	for _, r := range s.records {
+		if !r.Enabled || r.cooling(now) || r.busy(now) {
+			continue
 		}
-		if !r.scheduledCheckAt(now).After(now) {
+		plan := s.plans[r.ID]
+		next := plan.nextCheck(r, now)
+		if !next.After(now) {
 			if idle, err := m.probeIdle(r); err != nil {
 				return record{}, err
 			} else if !idle {
 				continue
 			}
-			return r, nil
+			order := plan.checkPriority(r, now)
+			if best.ID == "" || order < priority || order == priority &&
+				(next.Before(earliest) || next.Equal(earliest) && r.Active && !best.Active) {
+				best, priority, earliest = r, order, next
+			}
+			continue
 		}
 		// Prefer regular work and signaled checks over an exploratory
 		// check. Rotate by oldest attempt, even if the active is empty.
@@ -109,11 +123,27 @@ func (m *Manager) dueProfile(ctx context.Context, tx *sql.Tx, now time.Time) (re
 			sample = r
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return record{}, err
+	if best.ID != "" {
+		return best, nil
 	}
 	if sample.ID != "" {
 		return sample, sample.checkWeeklyBudget(tx, now)
 	}
 	return record{}, sql.ErrNoRows
+}
+
+// Keep active checks and urgent relay rechecks ahead of a newly promoted
+// standby, then drain ordinary work by actual deadline and name.
+func (p refreshPlan) checkPriority(r record, now time.Time) int {
+	switch {
+	case r.Active && (r.Live == nil || now.Sub(r.Live.CheckedAt) >= time.Minute):
+		return 0
+	case r.Live != nil && r.Relay != nil && r.Live.CheckedAt.Equal(r.Relay.CheckedAt) &&
+		r.Live.NextCheckAt.Sub(r.Live.CheckedAt) < time.Minute:
+		return 1
+	case p.position > 0 && p.position <= nearStandbys:
+		return 1 + p.position
+	default:
+		return 2 + nearStandbys
+	}
 }

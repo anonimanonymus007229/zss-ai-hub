@@ -92,7 +92,7 @@ func (m *Manager) RecordExternalUsage(ctx context.Context, target string, short,
 	if err := tx.Commit(); err != nil {
 		return report, err
 	}
-	return CachedUsageReport{Account: r.displayAt(now), ExternalUsage: usage}, nil
+	return CachedUsageReport{Account: m.committedProfile(ctx, r), ExternalUsage: usage}, nil
 }
 
 func mergeExternalWindow(previous *ExternalWindow, change ExternalWindowUpdate, now time.Time) (*ExternalWindow, error) {

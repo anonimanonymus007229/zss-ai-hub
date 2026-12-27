@@ -14,11 +14,13 @@ func healthColor(p manager.Profile, label string) string {
 		return "2"
 	case p.Status != "saved":
 		return "1;31"
+	case label == "deferred" || label == "later":
+		return "2"
 	case p.Health == "ready":
 		return "32"
 	case p.Health == "pending" || p.Health == "unsupported":
 		return ""
-	case label == "cooldown" || label == "depleted",
+	case label == "cooldown" || label == "depleted" || label == "stale",
 		p.Health == "depleted" || p.Health == "stale" || p.Health == "cooldown" || p.Health == "refresh_needed":
 		return "1;33"
 	default:
@@ -51,6 +53,7 @@ func (d *dashboard) tableRow(l layout, p manager.Profile, selected, next bool, n
 			"rate limited": "limited", "network error": "offline", "route error": "route",
 			"login changed": "changed", "invalid response": "bad reply", "unsupported": "no usage",
 			"unavailable": "upstream", "check failed": "failed", "storage error": "file error",
+			"deferred": "later",
 		}[label]
 		if label == "" {
 			label = "error"

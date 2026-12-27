@@ -13,6 +13,14 @@ func QuotaLabel(p manager.Profile, now time.Time) string {
 	// Neither alone establishes which quota window is in effect.
 	var fallback string
 	switch p.Health {
+	case "deferred":
+		if p.Live == nil || !p.Live.NextCheckAt.After(now) {
+			return "stale"
+		}
+		if p.Live.DeferredFor == "short_reset" {
+			return "cooldown"
+		}
+		return "deferred"
 	case "ready", "stale":
 		fallback = p.Health
 	case "depleted":
@@ -46,6 +54,11 @@ func QuotaLabel(p manager.Profile, now time.Time) string {
 			usedShort = left >= 0 && left < 100
 			emptyShort = left == 0
 		}
+	}
+	// A known weekly zero is authoritative until reset. An old short
+	// balance cannot hide a missed refresh.
+	if p.Health == "stale" {
+		return "stale"
 	}
 	// A provider can deny access without identifying the exhausted window.
 	if p.Health != "cooldown" && (emptyShort || usedShort && p.Health != "depleted") {

@@ -12,6 +12,8 @@ import (
 
 // Status describes the local file. Role and Health are independent.
 type Profile struct {
+	// QueuePosition is a forecast. Only a fresh check can qualify a standby.
+	QueuePosition          int                  `json:"queue_position,omitempty"`
 	WeeklyStartDue         bool                 `json:"weekly_start_due,omitempty"`
 	QuotaFamily            string               `json:"quota_family,omitempty"`
 	FamilyHolds            map[string]time.Time `json:"family_holds,omitempty"`

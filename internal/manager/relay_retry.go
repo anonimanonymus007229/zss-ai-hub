@@ -137,23 +137,33 @@ func (m *Manager) tryRelayRetry(ctx context.Context, target RelayBinding, starte
 	}
 	next, err := m.chooseStandbyFrom(ctx, tx, candidates, current.Name, policy, "", requireProxy)
 	if err == nil && next.ID == "" && reset.rejected.IsZero() {
-		// The reset check stops at the first usable standby. Try priority
-		// profiles first without probing any extra accounts.
-		var ordinary []string
-		for _, r := range candidates {
-			if m.resetStandbyDue(r, now) {
-				ok, checkErr := m.proxyStandbyEligible(ctx, tx, r.ID, true, requireProxy)
-				if checkErr != nil {
-					return nil, confirmed, errors.Join(checkErr, tx.Commit())
-				}
-				if ok && r.Priority {
-					reset.profiles = append(reset.profiles, r.ID)
-				} else if ok {
-					ordinary = append(ordinary, r.ID)
+		// A standby that just reset has no measured new balance. Preserve
+		// priority, and bound extra checks of previously healthy profiles.
+		deferred := 0
+		for i := range standbyOrder(candidates, current.Name, policy.Strategy, func(r record) (SelectionQuota, bool) {
+			if !m.relayStandbyDue(r, policy, now) {
+				return SelectionQuota{}, false
+			}
+			if r.Quota.Selection.Exhausted {
+				return SelectionQuota{}, true
+			}
+			return r.standbyBalance(policy), true
+		}) {
+			r := candidates[i]
+			if !r.Quota.Selection.Exhausted && deferred >= nearStandbys {
+				continue
+			}
+			ok, checkErr := m.proxyStandbyEligible(ctx, tx, r.ID, true, requireProxy)
+			if checkErr != nil {
+				return nil, confirmed, errors.Join(checkErr, tx.Commit())
+			}
+			if ok {
+				reset.profiles = append(reset.profiles, r.ID)
+				if !r.Quota.Selection.Exhausted {
+					deferred++
 				}
 			}
 		}
-		reset.profiles = append(reset.profiles, ordinary...)
 		if len(reset.profiles) > 0 {
 			reset.rejected, reset.policy = current.Relay.CheckedAt, policy
 			return nil, confirmed, tx.Commit()

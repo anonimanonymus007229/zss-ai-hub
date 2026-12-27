@@ -253,6 +253,15 @@ func (r record) eligibleForSelection(policy SwitchPolicy, now time.Time) bool {
 	if !r.Enabled || r.busy(now) || r.health(now) != "ready" || r.familyHeld(r.PrimaryFamily(), now) {
 		return false
 	}
+	if !policy.QuotaPaused && policy.Pools != "" && !policy.poolSnapshotFresh(r.Quota, now) {
+		return false
+	}
+	return r.selectionBalanceAllowed(policy, now)
+}
+
+// Balances can inform refresh order after the check expires. Only
+// eligibleForSelection can establish readiness for an ordinary switch.
+func (r record) selectionBalanceAllowed(policy SwitchPolicy, now time.Time) bool {
 	// A partial provider response may prove that the login works while still
 	// omitting a limiting window or its reset. Keep the account visible and
 	// usable for an explicit request, but do not make it an automatic standby
@@ -266,141 +275,7 @@ func (r record) eligibleForSelection(policy SwitchPolicy, now time.Time) bool {
 		if r.poolFamilies != nil && r.lowBalance(policy) {
 			return false
 		}
-		return r.evaluatePools(policy, now).usable
+		return r.poolBalances(policy, now).usable
 	}
 	return !r.lowBalance(policy)
-}
-
-// Profiles are in name order. Flat follows that list. Smart uses measured
-// weekly balances first and never turns an unknown weekly value into 100%.
-func bestStandby(records []record, current string, policy SwitchPolicy, now time.Time) int {
-	return rankStandby(records, current, policy.Strategy, func(r record) (SelectionQuota, bool) {
-		if !r.eligibleStandby(current, policy, now) {
-			return SelectionQuota{}, false
-		}
-		return r.standbyBalance(policy), true
-	})
-}
-
-func rankStandby(records []record, current, strategy string, quota func(record) (SelectionQuota, bool)) int {
-	// Finish ranking marked profiles first. Flat must wrap within that
-	// group, and Smart must only compare balances within the same group.
-	for _, priority := range []bool{true, false} {
-		if best := rankStandbyGroup(records, current, strategy, priority, quota); best >= 0 {
-			return best
-		}
-	}
-	return -1
-}
-
-func rankStandbyGroup(records []record, current, strategy string, priority bool, quota func(record) (SelectionQuota, bool)) int {
-	flat := strategy == "flat" || strategy == "round-robin"
-	wrap := -1
-	var candidates []standbyCandidate
-	weeklyKnown := false
-	for i := range records {
-		if records[i].Priority != priority {
-			continue
-		}
-		r := records[i]
-		q, eligible := quota(r)
-		if !eligible {
-			continue
-		}
-		if flat {
-			if r.Name > current {
-				return i
-			}
-			if wrap < 0 {
-				wrap = i
-			}
-			continue
-		}
-		if candidates == nil {
-			candidates = make([]standbyCandidate, 0, len(records))
-		}
-		// Only the requested family can supply ranking evidence. Some
-		// providers use the minimum of both windows for eligibility.
-		if q.ShortRemaining != nil {
-			q.Remaining = q.ShortRemaining
-		}
-		weeklyKnown = weeklyKnown || q.WeeklyRemaining != nil
-		candidates = append(candidates, standbyCandidate{i, q})
-	}
-	if len(candidates) == 0 {
-		return wrap
-	}
-	if weeklyKnown {
-		best := -1
-		for i, c := range candidates {
-			if c.quota.WeeklyRemaining == nil {
-				continue
-			}
-			if best < 0 || smartWeeklyBetter(c, candidates[best]) {
-				best = i
-			}
-		}
-		if best >= 0 {
-			return candidates[best].index
-		}
-	}
-	return rankSmartShort(candidates)
-}
-
-type standbyCandidate struct {
-	index int
-	quota SelectionQuota
-}
-
-func smartWeeklyBetter(a, b standbyCandidate) bool {
-	candidate, current := a.quota, b.quota
-	if current.WeeklyRemaining == nil || *candidate.WeeklyRemaining > *current.WeeklyRemaining {
-		return true
-	}
-	if *candidate.WeeklyRemaining < *current.WeeklyRemaining {
-		return false
-	}
-	if candidate.Remaining != nil && (current.Remaining == nil || *candidate.Remaining > *current.Remaining) {
-		return true
-	}
-	if candidate.Remaining == nil || current.Remaining == nil || *candidate.Remaining != *current.Remaining {
-		return false
-	}
-	if candidate.WeeklyResetAt != nil || current.WeeklyResetAt != nil {
-		if candidate.WeeklyResetAt == nil {
-			return false
-		}
-		if current.WeeklyResetAt == nil || candidate.WeeklyResetAt.Before(*current.WeeklyResetAt) {
-			return true
-		}
-		if !candidate.WeeklyResetAt.Equal(*current.WeeklyResetAt) {
-			return false
-		}
-	}
-	return a.index < b.index
-}
-
-func rankSmartShort(candidates []standbyCandidate) int {
-	best := -1
-	for i, c := range candidates {
-		if c.quota.Remaining != nil && (best < 0 || candidates[best].quota.Remaining == nil || *c.quota.Remaining > *candidates[best].quota.Remaining) {
-			best = i
-		}
-	}
-	if best < 0 {
-		return candidates[0].index
-	}
-	cutoff := *candidates[best].quota.Remaining - 10
-	for i, c := range candidates {
-		if c.quota.Remaining == nil || *c.quota.Remaining < cutoff || c.quota.ResetAt == nil {
-			continue
-		}
-		b := candidates[best]
-		if b.quota.ResetAt == nil || c.quota.ResetAt.Before(*b.quota.ResetAt) ||
-			(c.quota.ResetAt.Equal(*b.quota.ResetAt) && (*c.quota.Remaining > *b.quota.Remaining ||
-				(*c.quota.Remaining == *b.quota.Remaining && i < best))) {
-			best = i
-		}
-	}
-	return candidates[best].index
 }

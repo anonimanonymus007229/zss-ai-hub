@@ -93,7 +93,7 @@ const isError = (p) =>
   p.enabled &&
   ((p.status && p.status !== "saved") ||
     (!["cooldown", "depleted"].includes(p.label) &&
-      !["ready", "pending", "depleted", "cooldown", "stale", "unsupported", "refresh_needed"].includes(
+      !["ready", "pending", "depleted", "cooldown", "deferred", "stale", "unsupported", "refresh_needed"].includes(
         p.health,
       )));
 function advice(p) {
@@ -121,6 +121,7 @@ function advice(p) {
       "Re-login required. Run zai relogin " + (p.provider === "antigravity" ? "agy " : "codex ") + p.name + "."
     );
   if (p.label === "depleted") return "Weekly quota is empty. Check again after the weekly reset.";
+  if (p.label === "deferred") return "Usage check deferred until this profile moves up the queue or its next check is due.";
   if (p.live?.http_status === 429) {
     if (p.label === "cooldown") return "Five-hour quota is empty. Wait for the reset.";
     if (p.live.retry_at && new Date(p.live.retry_at) > Date.now())
@@ -178,6 +179,8 @@ function infoPanel(p) {
       ["Token refreshed", date(p.last_token_refresh)],
     ];
     if (live?.retry_at) items.push(["Retry after", date(live.retry_at)]);
+    if (p.queue_position) items.push(["Projected standby", "#" + p.queue_position]);
+    if (live?.fresh_until && live.deferred_for) items.push(["Quota fresh until", date(live.fresh_until)]);
     if (live?.limit_reset_at) items.push(["Reported reset", date(live.limit_reset_at)]);
     if (relay)
       items.push(

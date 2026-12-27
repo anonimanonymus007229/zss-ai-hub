@@ -44,7 +44,7 @@ func (c codexCommands) runtimeStatus(ctx context.Context, args []string, out io.
 	if err != nil {
 		return errors.New("cannot locate the manager directory")
 	}
-	status, err := manager.ReadRuntime(ctx, root, c.adapter, name)
+	status, err := manager.ReadRuntimeWithRelay(ctx, root, c.adapter, name, relayRunning)
 	if err != nil {
 		return err
 	}

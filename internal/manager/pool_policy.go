@@ -16,6 +16,10 @@ func (r record) evaluatePools(p SwitchPolicy, now time.Time) poolDecision {
 	if !p.poolSnapshotFresh(r.Quota, now) {
 		return poolDecision{}
 	}
+	return r.poolBalances(p, now)
+}
+
+func (r record) poolBalances(p SwitchPolicy, now time.Time) poolDecision {
 	all := p.Match == "all"
 	decision := poolDecision{blocked: all, usable: !all}
 	for name := range strings.SplitSeq(p.Pools, ",") {

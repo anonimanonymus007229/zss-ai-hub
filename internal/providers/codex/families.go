@@ -8,7 +8,7 @@ import (
 )
 
 func (Adapter) Families() provider.Families {
-	return provider.Families{Primary: "codex", Alternate: "review", DeferOnWeeklyDepletion: true}
+	return provider.Families{Primary: "codex", Alternate: "review", DeferOnWeeklyDepletion: true, AdaptiveStandbyRefresh: true}
 }
 
 func canonicalPool(id string) string {

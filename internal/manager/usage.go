@@ -209,7 +209,7 @@ func (m *Manager) refresh(ctx context.Context, name, id string, options usageOpt
 			return Profile{}, true, err
 		}
 	}
-	return job.record.display(), true, nil
+	return m.committedProfile(ctx, job.record), true, nil
 }
 
 func (m *Manager) finishUsage(ctx context.Context, adapter provider.QuotaSelector, job *usageJob, result UsageResult, canRetry bool) (bool, error) {

@@ -43,5 +43,5 @@ func (m *Manager) ClearBad(ctx context.Context, target string) (Profile, error) 
 	if r.Live != nil {
 		r.Live.ConsecutiveFailures = 0
 	}
-	return r.display(), nil
+	return m.committedProfile(ctx, r), nil
 }

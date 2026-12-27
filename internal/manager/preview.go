@@ -68,52 +68,27 @@ func (m *Manager) dashboardSnapshot(ctx context.Context, tx *sql.Tx) (DashboardS
 	if err != nil {
 		return DashboardSnapshot{}, err
 	}
-	policy, err := m.readPolicy(tx)
+	s, err := m.profileSnapshot(ctx, tx, time.Now())
 	if err != nil {
 		return DashboardSnapshot{}, err
 	}
-	records, err := m.records(tx, false)
-	if err != nil {
-		return DashboardSnapshot{}, err
-	}
-	now := time.Now()
 	snapshot := DashboardSnapshot{
 		AutoStart:   autoStart,
-		Profiles:    make([]Profile, len(records)),
-		EligibleIDs: make(map[string]bool),
+		Profiles:    s.profiles(),
+		EligibleIDs: s.eligible,
 	}
-	var current record
-	for _, r := range records {
-		if r.Active {
-			current = r
-			break
+	preview := SwitchPreview{Policy: s.policy, Active: s.current.Name, Family: s.current.QuotaFamily}
+	best := rankStandby(s.records, s.current.Name, s.policy.Strategy, func(r record) (SelectionQuota, bool) {
+		if !s.eligible[r.ID] {
+			return SelectionQuota{}, false
 		}
+		return r.standbyBalance(s.policy), true
+	})
+	if best >= 0 {
+		preview.Candidate = s.records[best].Name
+		snapshot.CandidateID = s.records[best].ID
 	}
-	relay := m.relayActive()
-	requireProxy, err := m.standbyNeedsProxy(ctx, tx, current.ID, policy)
-	if err != nil {
-		return DashboardSnapshot{}, err
-	}
-	for i, r := range records {
-		snapshot.Profiles[i] = r.displayAt(now)
-		if r.eligibleStandby(current.Name, policy, now) {
-			usable, err := m.proxyStandbyEligible(ctx, tx, r.ID, relay, requireProxy)
-			if err != nil {
-				return DashboardSnapshot{}, err
-			}
-			if usable {
-				snapshot.EligibleIDs[r.ID] = true
-			} else {
-				records[i].Enabled = false
-			}
-		}
-	}
-	preview := SwitchPreview{Policy: policy, Active: current.Name, Family: current.QuotaFamily}
-	if best := bestStandby(records, current.Name, policy, now); best >= 0 {
-		preview.Candidate = records[best].Name
-		snapshot.CandidateID = records[best].ID
-	}
-	preview.Reason, preview.Automatic = m.automaticTrigger(current, policy, now, relay)
+	preview.Reason, preview.Automatic = m.automaticTrigger(s.current, s.policy, s.now, s.relay)
 	if preview.Automatic && preview.Candidate == "" {
 		preview.Reason, preview.Automatic = "no_standby", false
 	}

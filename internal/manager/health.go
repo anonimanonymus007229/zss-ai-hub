@@ -3,14 +3,17 @@ package manager
 import "time"
 
 type LiveCheck struct {
-	ConsecutiveFailures int         `json:"consecutive_failures,omitempty"`
-	Health              string      `json:"health"`
-	HTTPStatus          int         `json:"http_status,omitempty"`
-	CheckedAt           time.Time   `json:"checked_at"`
-	NextCheckAt         time.Time   `json:"next_check_at"`
-	RetryAt             *time.Time  `json:"retry_at,omitempty"`
-	LimitReason         LimitReason `json:"limit_reason,omitempty"`
-	LimitResetAt        *time.Time  `json:"limit_reset_at,omitempty"`
+	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
+	Health              string    `json:"health"`
+	HTTPStatus          int       `json:"http_status,omitempty"`
+	CheckedAt           time.Time `json:"checked_at"`
+	NextCheckAt         time.Time `json:"next_check_at"`
+	// A display schedule can postpone a check without extending quota validity.
+	FreshUntil   *time.Time  `json:"fresh_until,omitempty"`
+	DeferredFor  string      `json:"deferred_for,omitempty"`
+	RetryAt      *time.Time  `json:"retry_at,omitempty"`
+	LimitReason  LimitReason `json:"limit_reason,omitempty"`
+	LimitResetAt *time.Time  `json:"limit_reset_at,omitempty"`
 }
 
 func (p Profile) role() string {
@@ -61,7 +64,7 @@ func (p Profile) health(now time.Time) string {
 func (p Profile) freshQuota(now time.Time) bool {
 	return p.Live != nil && p.Quota != nil && !p.Quota.ObservedAt.IsZero() &&
 		!p.Quota.ObservedAt.After(now) && p.Live.CheckedAt.Equal(p.Quota.ObservedAt) &&
-		p.Live.NextCheckAt.After(now)
+		p.Live.NextCheckAt.After(now) && (p.Live.FreshUntil == nil || p.Live.FreshUntil.After(now))
 }
 
 func (p Profile) hasCurrentWeeklyDepletion(now time.Time) bool {

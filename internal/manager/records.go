@@ -146,7 +146,12 @@ func (r record) display() Profile {
 }
 
 func (r record) displayAt(now time.Time) Profile {
+	return r.displayPlanned(now, refreshPlan{})
+}
+
+func (r record) displayPlanned(now time.Time, plan refreshPlan) Profile {
 	p := r.Profile
+	p.QueuePosition = plan.position
 	if !p.cooling(now) {
 		p.CooldownUntil = nil
 	}
@@ -162,9 +167,25 @@ func (r record) displayAt(now time.Time) Profile {
 	if p.Status == "saved" && r.workerAccessDenied() {
 		p.Health = p.Live.Health
 	}
-	if next := r.scheduledCheckAt(now); p.Live != nil && !next.Equal(p.Live.NextCheckAt) {
+	if p.Live != nil {
 		live := *p.Live
-		live.NextCheckAt = next
+		if live.Health == "ready" && p.Quota != nil && live.CheckedAt.Equal(p.Quota.ObservedAt) {
+			fresh := live.NextCheckAt
+			live.FreshUntil = &fresh
+		}
+		live.NextCheckAt = plan.nextCheck(r, now)
+		if live.NextCheckAt.After(now) && live.NextCheckAt.After(p.Live.NextCheckAt) {
+			live.DeferredFor = plan.reason
+			if live.DeferredFor == "" {
+				live.DeferredFor = "weekly_reset"
+			}
+			// A successful reading can expire for selection before its
+			// scheduled refresh. Keep the raw observation and deadline
+			// intact for every decision that authorizes a switch.
+			if p.Health == "stale" && plan.until.After(now) {
+				p.Health = "deferred"
+			}
+		}
 		p.Live = &live
 	}
 	// Do not pass off metadata from a previous good check as current.
