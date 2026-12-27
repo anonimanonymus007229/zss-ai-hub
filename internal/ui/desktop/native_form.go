@@ -92,7 +92,7 @@ func (d *profileDialog) explanation() string {
 	case "remove":
 		return "Remove this profile from the list and free its proxy seat. ZAI keeps the saved login for recovery."
 	case "start-weekly":
-		return "ZAI sends one small Codex ping to each eligible profile with full five-hour and weekly balances and no weekly reset date. Each ping uses a small amount of quota."
+		return "ZAI sends one ping when two checks show full five-hour and weekly balances and the weekly reset date keeps moving forward. Each ping uses a small amount of quota."
 	}
 	return ""
 }

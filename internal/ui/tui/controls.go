@@ -69,7 +69,7 @@ func (d *dashboard) confirmView() string {
 	title, note := "", ""
 	switch v.action {
 	case startWeekly:
-		title, note = "Start weekly windows", "Send a small Codex ping to profiles with 100% in both windows and no weekly reset. This uses quota."
+		title, note = "Start weekly windows", "Send one ping when both balances are full and two checks show the weekly reset moving forward. This uses quota."
 	case 'B':
 		title, note = "Disable profile", "Removes it from rotation and scheduled checks. Disabling the active profile clears its selection."
 	case 'b':

@@ -47,7 +47,7 @@ var menus = map[byte][]item{
 		{'V', "View cached quota pools", "View saved quotas, credits and reset times."},
 		{'U', "Refresh live usage", "Check this account. Auto mode may switch profiles."},
 		{keyRefill, "Use reset credit", "List reset credits for the selected Codex profile."},
-		{startWeekly, "Start weekly windows", "Ping full Codex profiles without a weekly reset."},
+		{startWeekly, "Start weekly windows", "Ping full Codex profiles whose weekly reset keeps moving."},
 		{'?', "Preview next switch", "Preview failover using saved quota readings."},
 		{'#', "Available models", "List models for this profile using the provider CLI."},
 	},

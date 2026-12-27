@@ -97,8 +97,8 @@ func checkAdvice(p manager.Profile, now time.Time) string {
 	case p.Live != nil && p.Live.RetryAt != nil && p.Live.RetryAt.After(now):
 		return "Provider retry in " + due(p.Live.RetryAt, now)
 	}
-	if p.NeedsWeeklyStart(now) {
-		return "Weekly timer not started. F3 > Start weekly windows."
+	if p.WeeklyStartDue {
+		return "Weekly reset keeps moving. F3 > Start weekly windows."
 	}
 	if p.Provider == agyID {
 		switch p.Health {
@@ -203,7 +203,7 @@ func (d *dashboard) detailLines(p manager.Profile, now time.Time, page, width in
 		}
 	default:
 		weeklyReset := resetCountdown(week.ResetAt, now)
-		if p.NeedsWeeklyStart(now) {
+		if p.WeeklyStartDue {
 			weeklyReset = "start"
 		}
 		lines = []string{

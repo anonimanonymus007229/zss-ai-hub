@@ -118,7 +118,7 @@ Usage: zai [command]
   usage codex --cached [profile|@id] [--json]
       Show saved quota, check health and pool rules for the active or selected profile.
   usage codex --due [--json]            Check at most one due profile
-  usage codex --start-weekly [--json]   Manually ping eligible full-balance profiles now
+  usage codex --start-weekly [--json]   Ping full profiles with a moving weekly reset
   usage codex <profile|@id> --interval <duration|default> [--json]
       Set this profile's monitor interval. Minimum 1m, default 30m.
   usage codex <profile|@id> --record [--short-remaining <percent>]
@@ -183,7 +183,7 @@ Usage: zai [command]
       Use --if-auto-start=on|off on a single service start to check this setting.
   status features [--json]
   enable|disable features <dashboard|auto-refresh|log-watch|proxy|weekly-start|auto-start>... [--json]
-      weekly-start is enabled by default and pings eligible full-balance Codex profiles.
+      weekly-start is on by default. Two full quota checks with a moving weekly reset trigger one Codex ping.
   enable|disable|status shell [--json]   Manage the detected Bash or Zsh codex function
   enable|disable|status agy-shell [--json]
       Manage the optional AGY terminal bridge wrapper for the current OS shell.

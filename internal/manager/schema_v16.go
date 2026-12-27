@@ -1,7 +1,7 @@
 package manager
 
 // Weekly window events are bounded metadata used to evaluate the automatic
-// start and defensive follow-up mechanisms. No prompts, credentials or
+// countdown and its one-time ping. No prompts, credentials or
 // provider response text are stored here.
 const schemaV16 = `
 CREATE TABLE IF NOT EXISTS weekly_window_events (

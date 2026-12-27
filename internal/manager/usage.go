@@ -14,7 +14,8 @@ import (
 type usageOptions struct {
 	admit        func(*sql.Tx, record) error
 	evaluate     bool
-	refillRoute  *proxy.Route
+	pinnedRoute  *proxy.Route
+	refill       bool
 	resetStarted time.Time
 	watch        WatchTarget
 	active       bool
@@ -130,12 +131,15 @@ func (m *Manager) refresh(ctx context.Context, name, id string, options usageOpt
 				return err
 			}
 		}
-		if options.refillRoute != nil {
-			// A fresh lease must not move the verification to a different
-			// proxy or permit a direct fallback after a routed redemption.
-			route = *options.refillRoute
+		if options.pinnedRoute != nil {
+			// Verification of a ping or refill must use the original route,
+			// even for a dynamic pool or when direct fallback is enabled.
+			route = *options.pinnedRoute
 			if current, err := m.proxyRouteCurrent(ctx, tx, route); err != nil || !current || route.ProfileID != r.ID {
-				return ErrRefillRoute
+				if options.refill {
+					return ErrRefillRoute
+				}
+				return ErrUsageDiscarded
 			}
 		} else {
 			route, routeErr = m.proxyRoute(ctx, tx, r.ID)
@@ -288,11 +292,11 @@ func (m *Manager) finishUsage(ctx context.Context, adapter provider.QuotaSelecto
 	if err := job.record.finishWorkerCheck(tx, job.started, now); err != nil {
 		return false, err
 	}
-	if result.Health == "ready" && job.refillRoute == nil {
+	if result.Health == "ready" && !job.refill {
 		if err := job.record.observeWeeklyReset(tx, job.previousQuota, now); err != nil {
 			return false, err
 		}
-		if err := job.record.updateWeeklyCountdown(tx, job.previousQuota, now); err != nil {
+		if err := job.record.updateWeeklyCountdown(tx, job.previousQuota, now, job.pinnedRoute != nil); err != nil {
 			return false, err
 		}
 	}

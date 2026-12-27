@@ -110,7 +110,7 @@ func (m *Manager) refillTarget(ctx context.Context, target refillProfile, credit
 	if err == nil && (result.Outcome == "reset" || result.Outcome == "alreadyRedeemed") {
 		// Release the lease before the separate, non-switching check. Failure
 		// to refresh cannot change the outcome of the completed redemption.
-		options := usageOptions{refillRoute: &job.egress}
+		options := usageOptions{pinnedRoute: &job.egress, refill: true}
 		if confirm && result.Outcome == "reset" {
 			options.resetStarted = started
 		}

@@ -12,6 +12,7 @@ import (
 
 // Status describes the local file. Role and Health are independent.
 type Profile struct {
+	WeeklyStartDue         bool                 `json:"weekly_start_due,omitempty"`
 	QuotaFamily            string               `json:"quota_family,omitempty"`
 	FamilyHolds            map[string]time.Time `json:"family_holds,omitempty"`
 	RefreshIntervalSeconds int64                `json:"refresh_interval_seconds"`

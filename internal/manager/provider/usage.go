@@ -87,6 +87,15 @@ type WeeklyWindowStarter interface {
 	StartWeeklyWindow(ctx context.Context, home string, raw []byte) error
 }
 
+// RoutedWeeklyWindowStarter uses one pinned route for discovery and inference.
+// Call authorize immediately before sending the single quota-consuming request.
+type RoutedWeeklyWindowStarter interface {
+	StartWeeklyWindowRouted(ctx context.Context, home string, raw []byte, installationID string, authorize func() error, transport http.RoundTripper) error
+}
+
+// Only an explicit rejection permits a retry after authorizing a routed ping.
+var ErrWeeklyPingRejected = errors.New("provider rejected the weekly ping")
+
 // HomeUsage runs a native client against its own profile. The manager
 // verifies the identity again after the client may have renewed a token.
 type HomeUsage interface {
