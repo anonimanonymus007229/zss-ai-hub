@@ -398,3 +398,95 @@ func TestCopyForwardAndResponseHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudCodeProxyStopsFailoverWhenNextProjectLookupFails(t *testing.T) {
+	var genCalls []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			if r.Header.Get("Authorization") == "Bearer tok-1" {
+				_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj-1"}`))
+				return
+			}
+			// B's project lookup fails.
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"code":500,"message":"lookup failed"}}`))
+		case "/v1internal:streamGenerateContent":
+			data, _ := io.ReadAll(r.Body)
+			var doc map[string]any
+			_ = json.Unmarshal(data, &doc)
+			genCalls = append(genCalls, r.Header.Get("Authorization")+"|"+doc["project"].(string))
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Resource exhausted"}}`))
+		}
+	}))
+	defer upstream.Close()
+
+	sel := &fakeProxySelector{
+		active: manager.WorkerTarget{ID: "p1", Home: "/home/p1", CredentialVersion: "v1", Activation: 1},
+		next:   &manager.WorkerTarget{ID: "p2", Home: "/home/p2", CredentialVersion: "v2", Activation: 2},
+	}
+	proxy := NewCloudCodeProxy(sel)
+	proxy.Upstream = upstream.URL
+	future := time.Now().UTC().Add(time.Hour)
+	proxy.LoadToken = func(home string) (antigravity.AccessToken, error) {
+		if home == "/home/p1" {
+			return antigravity.AccessToken{Token: "tok-1", Expiry: &future}, nil
+		}
+		return antigravity.AccessToken{Token: "tok-2", Expiry: &future}, nil
+	}
+
+	reqBody := []byte(`{"model":"gemini-helium-high","project":"proj-1","request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}]}]}}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 when next profile project lookup fails", rec.Code)
+	}
+	if len(genCalls) != 1 || genCalls[0] != "Bearer tok-1|proj-1" {
+		t.Fatalf("expected B never sent with A's project, got genCalls=%v", genCalls)
+	}
+}
+
+func TestCloudCodeProxyStripsLocalCommandsAndRepliesFromHistory(t *testing.T) {
+	var forwarded string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1internal:loadCodeAssist" {
+			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj-1"}`))
+			return
+		}
+		data, _ := io.ReadAll(r.Body)
+		forwarded = string(data)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}}\n\n"))
+	}))
+	defer upstream.Close()
+
+	sel := &fakeProxySelector{active: manager.WorkerTarget{ID: "p1", Home: "/home/p1", CredentialVersion: "v1", Activation: 1}}
+	proxy := NewCloudCodeProxy(sel)
+	proxy.Upstream = upstream.URL
+	future := time.Now().UTC().Add(time.Hour)
+	proxy.LoadToken = func(home string) (antigravity.AccessToken, error) {
+		return antigravity.AccessToken{Token: "tok-1", Expiry: &future}, nil
+	}
+
+	reqBody := []byte(`{"model":"gemini-helium-high","project":"proj-1","request":{"contents":[` +
+		`{"role":"user","parts":[{"text":"<USER_REQUEST>\n//zai list\n</USER_REQUEST>"}]},` +
+		`{"role":"model","parts":[{"text":"[zai local] profiles: a, b"}]},` +
+		`{"role":"user","parts":[{"text":"<USER_REQUEST>\nhello <world> & friends\n</USER_REQUEST>"}]}` +
+		`]}}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(forwarded, "//zai list") || strings.Contains(forwarded, "[zai local]") {
+		t.Fatalf("local command/reply leaked upstream: %s", forwarded)
+	}
+	if !strings.Contains(forwarded, "<USER_REQUEST>\\nhello <world> & friends\\n</USER_REQUEST>") {
+		t.Fatalf("ordinary user turn missing or HTML-escaped: %s", forwarded)
+	}
+}

@@ -191,6 +191,9 @@ func (p *CloudCodeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isGeneration {
 		model = extractJSONString(body, "model")
 		family = antigravity.ModelFamily(model)
+		// Strip any prior local //zai commands and [zai local] replies from
+		// conversation history so they never leave the machine.
+		body = stripLocalTurns(body)
 	}
 
 	target, err := p.resolveTarget(r.Context(), family, isGeneration)
@@ -343,9 +346,14 @@ func (p *CloudCodeProxy) doUpstreamWithTokenRefresh(r *http.Request, target mana
 	}
 	reqBody := body
 	if !isLoadCodeAssist && len(body) > 0 && hasJSONKey(body, "project") {
-		if proj, projErr := p.projectFor(r.Context(), target, tok.Token, r.Header); projErr == nil && proj != "" {
-			reqBody = replaceJSONProject(body, proj)
+		proj, projErr := p.projectFor(r.Context(), target, tok.Token, r.Header)
+		if projErr != nil || proj == "" {
+			if projErr == nil {
+				projErr = errors.New("could not verify companion project for profile")
+			}
+			return nil, "", projErr
 		}
+		reqBody = replaceJSONProject(body, proj)
 	}
 	resp, err := p.sendUpstream(r, reqBody, tok.Token)
 	if err != nil {
@@ -360,7 +368,6 @@ func (p *CloudCodeProxy) doUpstreamWithTokenRefresh(r *http.Request, target mana
 
 	refreshed, refreshErr := p.tokenFor(r.Context(), target, true)
 	if refreshErr != nil || refreshed.Token == "" {
-		// Replay the original request? No, return a synthetic 401 so caller handles it cleanly.
 		return &http.Response{
 			StatusCode: http.StatusUnauthorized,
 			Status:     "401 Unauthorized",
@@ -369,9 +376,14 @@ func (p *CloudCodeProxy) doUpstreamWithTokenRefresh(r *http.Request, target mana
 		}, "", nil
 	}
 	if !isLoadCodeAssist && len(body) > 0 && hasJSONKey(body, "project") {
-		if proj, projErr := p.projectFor(r.Context(), target, refreshed.Token, r.Header); projErr == nil && proj != "" {
-			reqBody = replaceJSONProject(body, proj)
+		proj, projErr := p.projectFor(r.Context(), target, refreshed.Token, r.Header)
+		if projErr != nil || proj == "" {
+			if projErr == nil {
+				projErr = errors.New("could not verify companion project for profile")
+			}
+			return nil, "", projErr
 		}
+		reqBody = replaceJSONProject(body, proj)
 	}
 	resp, err = p.sendUpstream(r, reqBody, refreshed.Token)
 	return resp, refreshed.Token, err
@@ -799,6 +811,79 @@ func skipJSONValue(data []byte, start int) (int, bool) {
 			i++
 		}
 		return i, i > start
+	}
+}
+
+// stripLocalTurns removes prior local //zai command user turns and their
+// [zai local] model replies from request.contents. When no local turns are
+// present, it returns data untouched so normal requests stay byte-for-byte 1:1.
+func stripLocalTurns(data []byte) []byte {
+	if !bytes.Contains(data, []byte(syntax.Prefix)) && !bytes.Contains(data, []byte(syntax.ReplyMarker)) {
+		return data
+	}
+	var env struct {
+		Request struct {
+			Contents []json.RawMessage `json:"contents"`
+		} `json:"request"`
+	}
+	if json.Unmarshal(data, &env) != nil || len(env.Request.Contents) == 0 {
+		return data
+	}
+	kept := make([]json.RawMessage, 0, len(env.Request.Contents))
+	removed := false
+	for _, raw := range env.Request.Contents {
+		if isLocalContentTurn(raw) {
+			removed = true
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if !removed {
+		return data
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return data
+	}
+	reqObj, ok := doc["request"].(map[string]any)
+	if !ok {
+		return data
+	}
+	reqObj["contents"] = kept
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return data
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func isLocalContentTurn(raw json.RawMessage) bool {
+	var item struct {
+		Role  string `json:"role"`
+		Parts []struct {
+			Text *string `json:"text"`
+		} `json:"parts"`
+	}
+	if json.Unmarshal(raw, &item) != nil || len(item.Parts) != 1 || item.Parts[0].Text == nil {
+		return false
+	}
+	text := *item.Parts[0].Text
+	switch item.Role {
+	case "user":
+		if prompt, valid := unwrapUserRequest(text); valid {
+			_, local := syntax.Match(prompt)
+			return local
+		}
+		_, local := syntax.Match(text)
+		return local
+	case "model":
+		return strings.HasPrefix(strings.TrimSpace(text), syntax.ReplyMarker)
+	default:
+		return false
 	}
 }
 
