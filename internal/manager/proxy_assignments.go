@@ -126,7 +126,7 @@ func (m *Manager) assignProxy(ctx context.Context, ref, mode, name string, expec
 	if err := fillProxySeats(ctx, tx); err != nil {
 		return ProxyAssignment{}, err
 	}
-	assignment, err := readProxyAssignment(ctx, tx, r.ID, r.Name)
+	assignment, err := readProxyAssignment(ctx, tx, proxyNow(), r.ID, r.Name)
 	if err != nil {
 		return ProxyAssignment{}, err
 	}
@@ -170,10 +170,10 @@ func (m *Manager) ProfileProxy(ctx context.Context, ref string) (ProxyAssignment
 		}
 		return ProxyAssignment{}, err
 	}
-	if configured, err := proxySchemaAvailable(ctx, tx); err != nil || !configured {
-		return ProxyAssignment{Profile: name, Mode: "direct", Available: true}, err
+	if version < 13 {
+		return ProxyAssignment{Profile: name, Mode: "direct", Available: true}, nil
 	}
-	assignment, err := readProxyAssignment(ctx, tx, id, name)
+	assignment, err := readProxyAssignment(ctx, tx, proxyClockAt(time.Now(), version), id, name)
 	if err != nil {
 		return ProxyAssignment{}, err
 	}
@@ -202,15 +202,15 @@ const proxyAssignmentColumns = `COALESCE(a.mode,'direct'),COALESCE(p.name,''),` 
 
 const proxyAvailability = `CASE
 	WHEN a.mode IS NULL THEN 1
-	WHEN a.mode='dynamic' THEN EXISTS(SELECT 1 FROM outbound_proxies WHERE pool='dynamic' AND enabled=1 AND retry_at<=?)
-	ELSE COALESCE(p.enabled=1 AND p.retry_at<=?,0) END`
+	WHEN a.mode='dynamic' THEN EXISTS(SELECT 1 FROM timed_proxies WHERE pool='dynamic' AND enabled=1 AND remaining_ms=0)
+	ELSE COALESCE(p.enabled=1 AND p.remaining_ms=0,0) END`
 
-func readProxyAssignment(ctx context.Context, q rowQuerier, profileID, profileName string) (ProxyAssignment, error) {
+func readProxyAssignment(ctx context.Context, q rowQuerier, clock proxyClock, profileID, profileName string) (ProxyAssignment, error) {
 	result := ProxyAssignment{Profile: profileName}
-	now := time.Now().UnixMilli()
-	err := q.QueryRowContext(ctx, `SELECT `+proxyAssignmentColumns+`
-		FROM profile_proxy_assignments AS a LEFT JOIN outbound_proxies AS p ON a.proxy_id=p.id
-		WHERE a.profile_id=?`, now, now, profileID).Scan(&result.Mode, &result.Proxy, &result.Available)
+	query, args := clock.query(`SELECT `+proxyAssignmentColumns+`
+		FROM profile_proxy_assignments AS a LEFT JOIN timed_proxies AS p ON a.proxy_id=p.id
+		WHERE a.profile_id=?`, profileID)
+	err := q.QueryRowContext(ctx, query, args...).Scan(&result.Mode, &result.Proxy, &result.Available)
 	if errors.Is(err, sql.ErrNoRows) {
 		result.Mode, result.Available = "direct", true
 		err = nil
@@ -221,7 +221,11 @@ func readProxyAssignment(ctx context.Context, q rowQuerier, profileID, profileNa
 // Check saved route availability for selection without reserving a
 // connection or moving the dynamic selector to its next endpoint.
 func (m *Manager) proxyReady(ctx context.Context, q rowQuerier, profileID string) (bool, error) {
-	assignment, err := readProxyAssignment(ctx, q, profileID, "")
+	clock, err := readProxyClock(ctx, q, time.Now())
+	if err != nil {
+		return false, err
+	}
+	assignment, err := readProxyAssignment(ctx, q, clock, profileID, "")
 	return assignment.Available, err
 }
 

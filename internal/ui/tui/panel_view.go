@@ -20,6 +20,8 @@ func (d *dashboard) panelView(width int, now time.Time) string {
 		return d.proxyView(width)
 	case panelExit:
 		return d.exitView()
+	case panelProviderPath:
+		return d.providerPathView()
 	case panelRename:
 		return d.prompt("Rename Profile", "New profile name", v.text)
 	case panelInterval:

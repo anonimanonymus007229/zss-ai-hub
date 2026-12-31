@@ -43,7 +43,7 @@ func (r record) evaluatePool(p SwitchPolicy, name string, now time.Time) poolDec
 				return poolDecision{}
 			}
 			q, known := r.poolFamilies.FamilyQuota(r.Quota, name)
-			if q.ValidUntil != nil && !q.ValidUntil.After(now) {
+			if q.ValidUntil != nil && !q.ValidUntil.After(r.QuotaNow(now)) {
 				return poolDecision{}
 			}
 			if q.Exhausted {
@@ -62,7 +62,7 @@ func (r record) evaluatePool(p SwitchPolicy, name string, now time.Time) poolDec
 		}
 		seen = true
 		v := w.RemainingPercent
-		if w.ResetAt == nil || !w.ResetAt.After(now) || v == nil || math.IsNaN(*v) || *v < 0 || *v > 100 {
+		if w.ResetAt == nil || !w.ResetAt.After(r.QuotaNow(now)) || v == nil || math.IsNaN(*v) || *v < 0 || *v > 100 {
 			unknown = true
 			continue
 		}

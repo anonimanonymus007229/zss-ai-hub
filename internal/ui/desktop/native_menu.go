@@ -11,28 +11,6 @@ import (
 	"gioui.org/op/paint"
 )
 
-func (ui *nativeUI) brand(gtx layout.Context) layout.Dimensions {
-	menu := &ui.accounts.trigger
-	return row(18, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Dp(118)
-		return row(10, ui.mark, ui.strong("Z AI Hub", 19, ui.theme.Fg))(gtx)
-	}, func(gtx layout.Context) layout.Dimensions {
-		return menu.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			bg, edge, c := ui.surface, ui.surface, ui.theme.Fg
-			if ui.accounts.menu != nil && ui.accounts.menu.anchor == nil || menu.Hovered() {
-				bg, edge, c = ui.hover, ui.line, ui.green
-			}
-			if gtx.Focused(menu) {
-				edge = ui.blue
-			}
-			semantic.Button.Add(gtx.Ops)
-			semantic.LabelOp("Accounts").Add(gtx.Ops)
-			pointer.CursorPointer.Add(gtx.Ops)
-			return surface(gtx, bg, edge, 6, padded(10, 5, row(7, glyph(ui.icons.people, 17, c), ui.strong("Accounts", 14, c), ui.label("F2", 12, ui.muted), glyph(ui.icons.down, 16, ui.muted))))
-		})
-	})(gtx)
-}
-
 // Paint the overlay after the dashboard. Separate hit areas for the backdrop
 // and the panel keep clicks on padding from reaching underlying controls.
 func (ui *nativeUI) accountOverlay(gtx layout.Context) {
@@ -40,18 +18,27 @@ func (ui *nativeUI) accountOverlay(gtx layout.Context) {
 	if c.menu != nil {
 		gtx.Event(pointer.Filter{Target: &c.outside, Kinds: pointer.Press})
 	}
-	c.outside.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		if c.dialog != nil {
-			paint.Fill(gtx.Ops, color.NRGBA{A: 185})
-		}
-		pointer.CursorDefault.Add(gtx.Ops)
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	})
+	backdrop := gtx
+	if c.menu != nil && c.menu.anchor == nil {
+		height := min(ui.nav.bottom, gtx.Constraints.Max.Y)
+		offset := op.Offset(image.Pt(0, height)).Push(gtx.Ops)
+		backdrop.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y-height))
+		c.outside.Layout(backdrop, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Max} })
+		offset.Pop()
+	} else {
+		c.outside.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if c.dialog != nil {
+				paint.Fill(gtx.Ops, color.NRGBA{A: 185})
+			}
+			pointer.CursorDefault.Add(gtx.Ops)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		})
+	}
 	if m := c.menu; m != nil {
 		window := gtx.Constraints.Max
-		pos := image.Pt(gtx.Dp(154), gtx.Dp(48))
+		pos := ui.menuOrigin(m)
 		width := gtx.Dp(344)
-		if m.selection == "" {
+		if m.tab == accountsTab && m.selection == "" {
 			width = gtx.Dp(228)
 		}
 		if m.anchor != nil {
@@ -102,6 +89,9 @@ func (ui *nativeUI) menuView(gtx layout.Context) layout.Dimensions {
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			bg, fg, hint := ui.bar, ui.theme.Fg, item.shortcut
+			if item.value != "" {
+				hint = item.value
+			}
 			if item.kind == "remove" {
 				fg = ui.red
 			}

@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
 	"zss.local/zai/internal/manager"
+	"zss.local/zai/internal/providers/antigravity/worker"
 	"zss.local/zai/internal/providers/codex"
 )
 
@@ -30,7 +30,7 @@ type windowsAGYShellStatus struct {
 var errShellUnsupported = errors.New("Codex shell integration requires Linux, WSL or macOS")
 
 func setupShellOnStart(ctx context.Context, m *manager.Manager) string {
-	if _, err := exec.LookPath("agy.exe"); err != nil {
+	if _, err := worker.NativeExecutable(); err != nil {
 		return ""
 	}
 	var state windowsAGYShellStatus
@@ -339,10 +339,7 @@ func windowsRealAGY(shim, manifest string) (string, error) {
 			return path, nil
 		}
 	}
-	path, err := exec.LookPath("agy.exe")
-	if err != nil {
-		path, err = exec.LookPath("agy")
-	}
+	path, err := worker.NativeExecutable()
 	if err != nil || !filepath.IsAbs(path) || strings.EqualFold(path, shim) {
 		return "", errors.New("cannot find the native agy.exe needed by the wrapper")
 	}

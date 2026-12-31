@@ -9,14 +9,14 @@ const weeklyProbeInterval = time.Hour
 
 // Only compare the provider's ordinary weekly window. A short reset,
 // a plan change or a spent credit isn't evidence of a wider reset.
-func weeklyBalance(family string, q *Quota, now time.Time) *QuotaWindow {
+func (p Profile) weeklyBalance(q *Quota, now time.Time) *QuotaWindow {
 	if q == nil || q.ObservedAt.IsZero() || q.ObservedAt.After(now) {
 		return nil
 	}
 	for i := range q.Windows {
 		w := &q.Windows[i]
-		if w.Pool == family && w.Window == "weekly" && w.RemainingPercent != nil &&
-			(w.ResetAt == nil || w.ResetAt.After(now)) {
+		if w.Pool == p.PrimaryFamily() && w.Window == "weekly" && w.RemainingPercent != nil &&
+			(w.ResetAt == nil || w.ResetAt.After(p.QuotaNow(now))) {
 			return w
 		}
 	}
@@ -31,8 +31,8 @@ func (r record) observeWeeklyReset(tx *sql.Tx, previous *Quota, now time.Time) e
 	if !r.deferWeeklyChecks || now.Sub(r.weeklyHint) < weeklyProbeInterval {
 		return nil
 	}
-	before := weeklyBalance(r.PrimaryFamily(), previous, now)
-	after := weeklyBalance(r.PrimaryFamily(), r.Quota, now)
+	before := r.weeklyBalance(previous, now)
+	after := r.weeklyBalance(r.Quota, now)
 	if before == nil || before.ResetAt == nil || after == nil ||
 		!r.Quota.ObservedAt.Equal(now) || r.Quota.Plan != previous.Plan ||
 		*after.RemainingPercent <= *before.RemainingPercent ||

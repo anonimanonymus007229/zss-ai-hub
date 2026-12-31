@@ -62,26 +62,26 @@ var (
 
 type proxyRowScanner interface{ Scan(...any) error }
 
-const proxyEndpointQuery = `SELECT p.id,p.revision,p.name,p.url,p.ip,p.pool,p.seats,p.max_concurrent,p.enabled,p.retry_at,
+const proxyEndpointQuery = `SELECT p.id,p.revision,p.name,p.url,p.ip,p.pool,p.seats,p.max_concurrent,p.enabled,p.remaining_ms,
 	(length(p.username)<>0 OR length(p.password)<>0),
 	(SELECT count(*) FROM profile_proxy_assignments AS a WHERE a.proxy_id=p.id),
 	COALESCE((SELECT group_concat(a.queue_id ORDER BY a.queue_id) FROM profile_proxy_assignments AS a WHERE a.proxy_id=p.id),'')
-	FROM outbound_proxies AS p`
+	FROM timed_proxies AS p`
 
 const insertProxy = `INSERT INTO outbound_proxies(id,name,url,ip,username,password,pool,seats,max_concurrent)
 	VALUES(?,?,?,?,?,?,?,?,?)`
 
-func scanProxyEndpoint(row proxyRowScanner, now int64) (ProxyEndpoint, error) {
+func scanProxyEndpoint(row proxyRowScanner, clock proxyClock) (ProxyEndpoint, error) {
 	var endpoint ProxyEndpoint
-	var retryAt int64
+	var remaining int64
 	err := row.Scan(&endpoint.id, &endpoint.revision, &endpoint.Name, &endpoint.URL, &endpoint.IP, &endpoint.Pool, &endpoint.Seats, &endpoint.MaxConcurrent,
-		&endpoint.Enabled, &retryAt, &endpoint.HasCredentials, &endpoint.Members, &endpoint.memberQueue)
-	endpoint.Available = endpoint.Enabled && retryAt <= now
+		&endpoint.Enabled, &remaining, &endpoint.HasCredentials, &endpoint.Members, &endpoint.memberQueue)
+	endpoint.Available = endpoint.Enabled && remaining == 0
 	if !endpoint.Enabled {
 		endpoint.Status = "disabled"
-	} else if retryAt > now {
+	} else if remaining > 0 {
 		endpoint.Status = "cooldown"
-		t := time.UnixMilli(retryAt).UTC()
+		t := time.UnixMilli(clock.wallMS + remaining).UTC()
 		endpoint.RetryAt = &t
 	} else {
 		endpoint.Status = "ready"
@@ -90,7 +90,9 @@ func scanProxyEndpoint(row proxyRowScanner, now int64) (ProxyEndpoint, error) {
 }
 
 func readProxyEndpoint(ctx context.Context, tx *sql.Tx, name string) (ProxyEndpoint, error) {
-	return scanProxyEndpoint(tx.QueryRowContext(ctx, proxyEndpointQuery+" WHERE p.name=?", name), time.Now().UnixMilli())
+	clock := proxyNow()
+	query, args := clock.query(proxyEndpointQuery+" WHERE p.name=?", name)
+	return scanProxyEndpoint(tx.QueryRowContext(ctx, query, args...), clock)
 }
 
 func (p ProxyEndpoint) checkSeats(pool string, seats int) error {
@@ -277,21 +279,23 @@ func (m *Manager) ProxyEndpoints(ctx context.Context) ([]ProxyEndpoint, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if configured, err := proxySchemaAvailable(ctx, tx); err != nil || !configured {
+	clock, err := readProxyClock(ctx, tx, time.Now())
+	if err != nil || clock.version < 13 {
 		return endpoints, err
 	}
-	return readProxyEndpoints(ctx, tx, time.Now().UnixMilli())
+	return readProxyEndpoints(ctx, tx, clock)
 }
 
-func readProxyEndpoints(ctx context.Context, tx *sql.Tx, now int64) ([]ProxyEndpoint, error) {
+func readProxyEndpoints(ctx context.Context, tx *sql.Tx, clock proxyClock) ([]ProxyEndpoint, error) {
 	endpoints := []ProxyEndpoint{}
-	rows, err := tx.QueryContext(ctx, proxyEndpointQuery+" ORDER BY p.name")
+	query, args := clock.query(proxyEndpointQuery + " ORDER BY p.name")
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		endpoint, err := scanProxyEndpoint(rows, now)
+		endpoint, err := scanProxyEndpoint(rows, clock)
 		if err != nil {
 			return nil, err
 		}

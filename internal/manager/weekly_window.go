@@ -26,16 +26,20 @@ type WeeklyWindowReport struct {
 // There is a single ping, triggered by a moving weekly reset date.
 const weeklyPingStage = "defensive"
 
+// Allow for server rounding and the latency of a quota request.
+const weeklyResetTolerance = 2 * time.Minute
+
 func (r record) weeklyStartDue(now time.Time) bool {
 	state := r.weeklyCountdown
+	quotaNow := r.QuotaNow(now)
 	if r.Provider != "codex" || !r.Enabled || r.RemovedAt != nil || len(r.identity) == 0 ||
-		state.Refreshes < 2 || state.Anchored || state.PingSent || state.ResetAt == nil || !state.ResetAt.After(now) ||
+		state.Refreshes < 2 || state.Anchored || state.PingSent || state.ResetAt == nil || !state.ResetAt.After(quotaNow) ||
 		state.RetryAt != nil && state.RetryAt.After(now) || r.Live == nil || r.Live.RetryAt != nil && r.Live.RetryAt.After(now) ||
 		r.familyHeld(r.PrimaryFamily(), now) || r.health(now) != "ready" || !fullCodexQuota(r.Quota) {
 		return false
 	}
 	reset := codexWeeklyReset(r.Quota)
-	return reset != nil && reset.After(now)
+	return reset != nil && reset.After(quotaNow)
 }
 
 func fullCodexQuota(q *Quota) bool {
@@ -82,7 +86,8 @@ func (r *record) updateWeeklyCountdown(tx *sql.Tx, previous *Quota, now time.Tim
 		return nil
 	}
 	reset := codexWeeklyReset(r.Quota)
-	if reset == nil || !reset.After(now) {
+	quotaNow := r.QuotaNow(now)
+	if reset == nil || !reset.After(quotaNow) {
 		// A missing date provides no evidence of drift. Retain any ping
 		// reservation until the next usable observation.
 		return nil
@@ -91,10 +96,10 @@ func (r *record) updateWeeklyCountdown(tx *sql.Tx, previous *Quota, now time.Tim
 	// A provider-wide reset can replenish the weekly balance before the old
 	// date. The first full observation starts a fresh comparison even when
 	// the preceding cycle was already pinged. A five-hour refill alone cannot.
-	before := weeklyBalance("codex", previous, now)
+	before := r.weeklyBalance(previous, now)
 	replenished := before != nil && *before.RemainingPercent < 100 && fullCodexQuota(r.Quota) &&
-		before.ResetAt != nil && reset.Sub(*before.ResetAt) > 2*time.Minute
-	if afterPing || replenished || state.ResetAt == nil || !state.ResetAt.After(now) ||
+		before.ResetAt != nil && reset.Sub(*before.ResetAt) > weeklyResetTolerance
+	if afterPing || replenished || state.ResetAt == nil || !state.ResetAt.After(quotaNow) ||
 		!state.PingSent && (!fullCodexQuota(previous) || codexWeeklyReset(previous) == nil) {
 		// A single seven-day timestamp is only a baseline. Compare a later
 		// reading with this one, not with the moving date before the ping.
@@ -103,18 +108,18 @@ func (r *record) updateWeeklyCountdown(tx *sql.Tx, previous *Quota, now time.Tim
 			reason = "post-ping reset timestamp"
 		}
 	} else {
-		elapsed := now.Sub(state.ObservedAt)
+		elapsed := quotaNow.Sub(state.ObservedAt)
 		if elapsed <= 0 {
 			return nil
 		}
 		// Allow for rounding and network latency without hiding movement
 		// on profiles configured for one-minute refresh intervals.
-		tolerance := min(2*time.Minute, elapsed/3)
-		spanChange := reset.Sub(now) - time.Duration(state.SpanSeconds)*time.Second
+		tolerance := min(weeklyResetTolerance, elapsed/3)
+		spanChange := reset.Sub(quotaNow) - time.Duration(state.SpanSeconds)*time.Second
 		anchored := (spanChange + elapsed).Abs() <= tolerance
 		// An extra usage read may confirm an existing countdown early.
 		// Only separate full observations can make a ping due.
-		if !(state.AwaitingConfirmation && elapsed > 2*time.Minute && anchored) &&
+		if !(state.AwaitingConfirmation && elapsed > weeklyResetTolerance && anchored) &&
 			(elapsed < r.RefreshInterval() || !fullCodexQuota(previous) || !fullCodexQuota(r.Quota)) {
 			return nil
 		}
@@ -133,8 +138,8 @@ func (r *record) updateWeeklyCountdown(tx *sql.Tx, previous *Quota, now time.Tim
 			outcome, reason = "unanchored", "reset timestamp moves with the observation"
 		}
 	}
-	state.ObservedAt, state.ResetAt = now, reset
-	state.SpanSeconds = int64(reset.Sub(now) / time.Second)
+	state.ObservedAt, state.ResetAt = quotaNow, reset
+	state.SpanSeconds = int64(reset.Sub(quotaNow) / time.Second)
 	r.weeklyCountdown = state
 	if err := r.saveWeeklyCountdown(tx); err != nil {
 		return err
@@ -227,7 +232,7 @@ func (m *Manager) startWeeklyWindows(ctx context.Context, automatic bool) (Weekl
 		}
 		resetAt := candidate.weeklyCountdown.ResetAt
 		if result.Account.Quota != nil {
-			if window := weeklyBalance(candidate.PrimaryFamily(), result.Account.Quota, time.Now()); window != nil {
+			if window := result.Account.weeklyBalance(result.Account.Quota, time.Now()); window != nil {
 				resetAt = window.ResetAt
 			}
 		}

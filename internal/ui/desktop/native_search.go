@@ -29,6 +29,7 @@ func (ui *nativeUI) filterProfiles() {
 	}
 	// Preserve catalog order within each group and keep the manager's Next.
 	ui.visible = append(ui.visible, regular...)
+	ui.sortProfiles()
 	if ui.selectedAccount() == nil {
 		ui.selected = profileRef{}
 		ui.list.Position = layout.Position{}

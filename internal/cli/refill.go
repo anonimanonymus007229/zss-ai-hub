@@ -55,7 +55,10 @@ func (c codexCommands) activeRefillCommand(ctx context.Context, out io.Writer, a
 
 func writeRefill(m *manager.Manager, out io.Writer, result manager.RefillResult, jsonOutput bool) error {
 	if jsonOutput {
-		return json.NewEncoder(out).Encode(result)
+		return json.NewEncoder(out).Encode(struct {
+			manager.RefillResult
+			Available []manager.RefillCredit `json:"usable_credits,omitempty"`
+		}{result, m.AvailableRefillCredits(result)})
 	}
 	if result.Outcome != "" {
 		_, err := fmt.Fprintf(out, "%s\t%s\t%s\tQuota refreshed %t\n", result.Name, result.CreditID, result.Outcome, result.QuotaRefreshed)

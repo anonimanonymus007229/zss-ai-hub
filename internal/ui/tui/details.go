@@ -210,14 +210,15 @@ func (d *dashboard) detailLines(p manager.Profile, now time.Time, page, width in
 			detailRow("Token expiry", utcStamp(p.ExpiresAt)),
 		}
 	default:
-		weeklyReset := resetCountdown(week.ResetAt, now)
+		quotaNow := p.QuotaNow(now)
+		weeklyReset := resetCountdown(week.ResetAt, quotaNow)
 		if p.WeeklyStartDue {
 			weeklyReset = "start"
 		}
 		lines = []string{
 			d.checkSchedule(p, now),
 			detailRow(quotaSummary(p, now)),
-			detailRow("Reset", windowValues(resetCountdown(short.ResetAt, now), weeklyReset)),
+			detailRow("Reset", windowValues(resetCountdown(short.ResetAt, quotaNow), weeklyReset)),
 			detailRow("Advice", checkAdvice(p, now)),
 		}
 	}

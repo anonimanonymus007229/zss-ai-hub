@@ -13,6 +13,8 @@ import (
 // profile pins both the provider and ID before the dialog opens.
 func (d *profileDialog) title() string {
 	switch d.kind {
+	case "provider-path":
+		return "Providers"
 	case "login":
 		return "Sign in"
 	case "import":
@@ -45,6 +47,14 @@ func (d *profileDialog) title() string {
 
 func (d *profileDialog) explanation() string {
 	switch d.kind {
+	case "provider-path":
+		if d.method == "auto" {
+			return "Search installed CLIs again. ZAI replaces the saved path only after verifying the new executable."
+		}
+		if d.provider == "antigravity" {
+			return "Choose the agy executable. You can skip this if you only use Codex."
+		}
+		return "Choose codex. For npm installations, ZAI also locates Node. In Terminal, use type -a codex to find the executable."
 	case "login", "relogin":
 		how := "Follow the terminal instructions to finish in your browser."
 		if d.method == "device" {
@@ -99,12 +109,17 @@ func (d *profileDialog) explanation() string {
 
 func (ui *nativeUI) formView(gtx layout.Context) layout.Dimensions {
 	d := ui.accounts.dialog
+	if d.panel != nil {
+		return ui.panelView(gtx, d)
+	}
 	if d.initialFocus && ui.busy == "" {
 		d.initialFocus = false
 		var target any = &d.cancel
 		switch {
 		case d.provider == "":
 			target = &d.providers[0]
+		case d.kind == "provider-path":
+			target = &d.path
 		case d.needsName():
 			target = &d.name
 		case d.kind == "relogin":
@@ -121,6 +136,10 @@ func (ui *nativeUI) formView(gtx layout.Context) layout.Dimensions {
 		if d.kind == "import" {
 			prompt = "Choose a provider"
 			codex, agy = "Current login, Codex folder or auth.json backup", "Saved .gemini folder"
+		}
+		if d.kind == "provider-path" {
+			prompt = "Choose a CLI to verify or change its path."
+			codex, agy = d.paths["codex"].description(), d.paths["antigravity"].description()
 		}
 		add(ui.label(prompt, 14, ui.muted))
 		add(ui.providerChoice(0, "codex", "OpenAI Codex", codex, "C"))
@@ -155,6 +174,9 @@ func (ui *nativeUI) formView(gtx layout.Context) layout.Dimensions {
 			if d.kind == "import" {
 				title = "Import from"
 			}
+			if d.kind == "provider-path" {
+				title = d.paths[d.provider].description()
+			}
 			add(ui.optionGroup(title, options, d.method, d.options[:]))
 		}
 		if d.needsPath() {
@@ -164,6 +186,9 @@ func (ui *nativeUI) formView(gtx layout.Context) layout.Dimensions {
 			}
 			if d.provider == "antigravity" {
 				label, hint = "Antigravity folder", "Path to the saved .gemini folder"
+			}
+			if d.kind == "provider-path" {
+				label, hint = "CLI executable", "Full path to the executable"
 			}
 			add(ui.formField(label, &d.path, hint, true))
 		}
@@ -199,7 +224,11 @@ func (ui *nativeUI) formButtons(gtx layout.Context) layout.Dimensions {
 	if d.kind == "import" {
 		icon = ui.icons.folder
 	}
-	confirm := ui.button(&d.apply, icon, d.title(), true, true)
+	title := d.title()
+	if d.kind == "provider-path" {
+		title = "Verify and save"
+	}
+	confirm := ui.button(&d.apply, icon, title, true, true)
 	if d.kind == "remove" {
 		confirm = func(gtx layout.Context) layout.Dimensions {
 			return d.apply.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

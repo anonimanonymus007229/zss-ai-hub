@@ -177,7 +177,7 @@ func (m *Manager) verifyWeeklyWindow(ctx context.Context, result *WeeklyWindowRe
 		result.Reason = "ping sent, quota refresh failed"
 		return
 	}
-	if w := weeklyBalance(updated.PrimaryFamily(), updated.Quota, now); w == nil || w.ResetAt == nil {
+	if w := updated.weeklyBalance(updated.Quota, now); w == nil || w.ResetAt == nil {
 		result.Reason = "ping sent, weekly reset still unknown"
 		return
 	}

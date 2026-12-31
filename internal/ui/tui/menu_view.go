@@ -127,6 +127,12 @@ func (d *dashboard) menuValue(key byte) string {
 	if d.panel.kind == keyF5 {
 		return ">"
 	}
+	if d.panel.kind == menuProviders && key != 0 {
+		if t := d.providerPaths[providerID(key)]; t.Version != "" {
+			return t.Version
+		}
+		return "Not found"
+	}
 	switch key {
 	case 'W', 'F', 'O', 'B':
 		if _, p, _ := d.selectedSwitch(); p != nil {

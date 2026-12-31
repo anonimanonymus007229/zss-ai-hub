@@ -14,13 +14,14 @@ import (
 
 	"zss.local/zai/internal/diagnostics"
 	"zss.local/zai/internal/monitor"
-	"zss.local/zai/internal/providers/codex"
+	"zss.local/zai/internal/providers/antigravity/worker"
 )
 
 type diagnosticCheck struct {
 	Name    string `json:"name"`
 	Status  string `json:"status"`
 	Message string `json:"message"`
+	Fixable bool   `json:"fixable,omitempty"`
 }
 
 type doctorReport struct {
@@ -33,18 +34,31 @@ func (report *doctorReport) add(name, status, message string) {
 	if status == "error" {
 		report.OK = false
 	}
-	report.Checks = append(report.Checks, diagnosticCheck{name, status, message})
+	report.Checks = append(report.Checks, diagnosticCheck{Name: name, Status: status, Message: message})
 }
 
-// doctorCommand runs independent installation checks. Opening a Manager would create
-// or migrate a catalog, so inspect the existing files using metadata only.
+func (report *doctorReport) fixable(name, status, message string) {
+	report.add(name, status, message)
+	report.Checks[len(report.Checks)-1].Fixable = true
+}
+
+// Never open a Manager here. Even --fix must not initialize or migrate the catalog.
 func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
-	args, jsonOutput := splitJSON(args)
-	if len(args) > 1 || len(args) == 1 && args[0] != "--report" {
-		return errors.New("usage: zai doctor [--report] [--json]")
+	var fix, includeReport, jsonOutput bool
+	for _, arg := range args {
+		switch {
+		case arg == "--fix" && !fix:
+			fix = true
+		case arg == "--report" && !includeReport:
+			includeReport = true
+		case arg == "--json" && !jsonOutput:
+			jsonOutput = true
+		default:
+			return errors.New("usage: zai doctor [--fix] [--report] [--json]")
+		}
 	}
 	report := doctorReport{OK: true}
-	if len(args) == 1 {
+	if includeReport {
 		recent := diagnostics.Collect()
 		report.Report = &recent
 	}
@@ -55,12 +69,8 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 		report.add("platform", "warning", platform+" lacks monitor, re-login and local log support")
 	}
 
-	version, err := (codex.Adapter{}).Version(ctx)
-	if err != nil {
-		report.add("codex", "error", "cannot verify the Codex version, check the executable on PATH")
-	} else {
-		report.add("codex", "ok", "Codex "+version)
-	}
+	report.checkCLIPath()
+	report.checkCodex(ctx)
 	root, err := managerRoot()
 	if err != nil || !managerDirectoryAccessible(root) {
 		report.add("storage", "error", "check ZAI_HOME and directory permissions")
@@ -77,6 +87,8 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 			report.add("monitor", "ok", state.Status)
 		}
 	}
+	report.checkCodexHome(ctx, fix)
+	report.checkShell(ctx, fix)
 	report.checkProviderDependencies()
 	report.checkDesktopDependency()
 	if jsonOutput {
@@ -84,8 +96,15 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	} else {
+		canFix := false
 		for _, c := range report.Checks {
+			canFix = canFix || c.Fixable
 			if _, err := fmt.Fprintf(out, "%-10s %-8s %s\n", c.Name, c.Status, c.Message); err != nil {
+				return err
+			}
+		}
+		if canFix && !fix {
+			if _, err := fmt.Fprintln(out, "\nRun zai doctor --fix to apply the available repairs. Existing startup files will be backed up."); err != nil {
 				return err
 			}
 		}
@@ -115,8 +134,8 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 // Codex remains a required first-milestone dependency and is checked above by
 // its isolated version probe. AGY is optional, so its absence is a warning.
 func (report *doctorReport) checkProviderDependencies() {
-	if _, err := exec.LookPath(agyExecutableName()); err != nil {
-		report.add("agy", "warning", "AGY CLI not found on PATH; Antigravity features are unavailable")
+	if _, err := worker.NativeExecutable(); err != nil {
+		report.add("agy", "warning", "AGY CLI unavailable. Choose it in Providers to use Antigravity.")
 		return
 	}
 	report.add("agy", "ok", "AGY CLI available")
@@ -141,13 +160,6 @@ func (report *doctorReport) checkDesktopDependency() {
 		return
 	}
 	report.add("desktop", "ok", "native desktop binary available")
-}
-
-func agyExecutableName() string {
-	if runtime.GOOS == "windows" {
-		return "agy.exe"
-	}
-	return "agy"
 }
 
 func findDesktopExecutable() string {

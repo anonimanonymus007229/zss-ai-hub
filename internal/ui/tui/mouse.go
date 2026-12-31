@@ -60,7 +60,7 @@ func (d *dashboard) mouseAction(event mouseEvent) operation {
 	if d.panel.kind == panelProxies {
 		return d.proxyMouse(event)
 	}
-	if d.filterDraft != nil || d.panel.kind == panelRename || d.panel.kind == panelInterval || d.panel.kind == panelConfirm && d.panel.action == 'D' {
+	if d.filterDraft != nil || d.panel.kind == panelRename || d.panel.kind == panelProviderPath || d.panel.kind == panelInterval || d.panel.kind == panelConfirm && d.panel.action == 'D' {
 		if d.dialogHit(event) == -2 {
 			return d.action(27)
 		}

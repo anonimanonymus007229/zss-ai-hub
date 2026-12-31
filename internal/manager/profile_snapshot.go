@@ -113,13 +113,15 @@ func (s profileSnapshot) profiles() []Profile {
 // Read all assignments in one query. An absent row is direct. An assigned
 // route with a missing or cooling endpoint stays assigned and unavailable.
 func (m *Manager) standbyRoutes(ctx context.Context, tx *sql.Tx, now time.Time) (map[string]bool, error) {
-	if exists, err := proxySchemaAvailable(ctx, tx); err != nil || !exists {
+	clock, err := readProxyClock(ctx, tx, now)
+	if err != nil || clock.version < 13 {
 		return nil, err // Read-only previews can predate proxy support.
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.profile_id,`+proxyAvailability+`
+	query, args := clock.query(`SELECT a.profile_id,`+proxyAvailability+`
 		FROM profile_proxy_assignments a JOIN profiles pr ON pr.id=a.profile_id
-		LEFT JOIN outbound_proxies p ON p.id=a.proxy_id
-		WHERE pr.provider=? AND pr.removed_at IS NULL`, now.UnixMilli(), now.UnixMilli(), m.provider.ID())
+		LEFT JOIN timed_proxies p ON p.id=a.proxy_id
+		WHERE pr.provider=? AND pr.removed_at IS NULL`, m.provider.ID())
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

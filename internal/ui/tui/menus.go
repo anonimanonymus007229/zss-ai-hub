@@ -5,6 +5,7 @@ const (
 	menuDaemon
 	menuDisplay
 	menuFeatures
+	menuProviders
 )
 
 const (
@@ -55,8 +56,14 @@ var menus = map[byte][]item{
 		{menuManager, "Manager", "Features, monitoring, live home and credentials."},
 		{keyF4, "Switching and quota", "F4 opens switching, selection and quota rules."},
 		{keyF6, "Relay and monitor", "F6 opens HTTPS relay and monitoring controls."},
+		{menuProviders, "Providers", "Find or set the Codex and AGY executables."},
 		{menuDaemon, "Daemon and proxies", "Codex daemon, proxy manager and legacy proxy."},
 		{menuDisplay, "Display", "Sorting and redraw timing for this dashboard."},
+	},
+	menuProviders: {
+		{'C', "OpenAI Codex", "Find Codex automatically or enter its executable path."},
+		{'A', "Google Antigravity", "Find AGY automatically or enter its executable path."},
+		backToSettings,
 	},
 	menuManager: {
 		{'G', "Features and startup...", "Dashboard, refresh, weekly window start, log watch, proxy and startup."},
@@ -236,6 +243,10 @@ func (d *dashboard) menuKey(key byte) (byte, bool) {
 			if !visible {
 				return 0, false
 			}
+		}
+		if v.kind == menuProviders {
+			d.panel = panel{kind: panelProviderPath, provider: providerID(key)}
+			return 0, false
 		}
 		if key == 'R' && v.nextID != d.selectedNextID() {
 			d.panel = panel{kind: panelNotice, text: "Next profile changed. Review the list again."}

@@ -28,6 +28,9 @@ func (a accountRequest) arguments() []string {
 	if a.provider != "codex" && a.provider != "antigravity" {
 		return nil
 	}
+	if a.kind == "provider-path" {
+		return a.providerArguments()
+	}
 	if a.kind == "start-weekly" {
 		if !a.switchSupported {
 			return nil
@@ -115,6 +118,10 @@ func (a accountRequest) arguments() []string {
 
 func (a accountRequest) failure(err error) string {
 	switch {
+	case a.kind == "provider-path" && a.method == "auto":
+		return "No working CLI found. Choose its executable manually."
+	case a.kind == "provider-path":
+		return "Could not verify this CLI. Check the path and run it with --version."
 	case a.interactive() && errors.Is(err, context.Canceled):
 		return "Sign-in canceled. Try again when you’re ready."
 	case a.interactive() && errors.Is(err, context.DeadlineExceeded):
@@ -216,6 +223,9 @@ func (ui *nativeUI) submitAccount(a accountRequest) {
 		d.err = ""
 	}
 	ui.busy = "Saving changes…"
+	if a.kind == "provider-path" {
+		ui.busy = "Checking the CLI version…"
+	}
 	if a.interactive() {
 		ui.busy = "Waiting for sign-in…"
 	}
@@ -232,6 +242,8 @@ func (ui *nativeUI) submitAccount(a accountRequest) {
 		raw, err := run(ctx, args)
 		if err != nil {
 			update.err = errors.New(a.failure(err))
+		} else if a.kind == "provider-path" {
+			update.providerResult(raw, a)
 		} else if a.kind == "start-weekly" {
 			// A batch can contain both successes and failures. Never prompt
 			// for a second quota-consuming run after a malformed response.
@@ -300,6 +312,8 @@ func (ui *nativeUI) finishAccount(update dashboardUpdate) {
 		if update.saved && update.err == nil {
 			ui.accounts.notice = "Changes saved"
 			switch d.kind {
+			case "provider-path":
+				ui.accounts.notice = nativeTitle(d.provider) + " " + ui.paths[d.provider].Version + " verified"
 			case "login":
 				ui.accounts.notice = "Signed in"
 			case "relogin":

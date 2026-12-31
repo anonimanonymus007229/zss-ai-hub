@@ -15,13 +15,13 @@ type limitObservation struct {
 	ResetAt   *time.Time  `json:"reset_at,omitempty"`
 }
 
-func (l *LiveCheck) applyLimit(detail limitObservation) {
+func (l *LiveCheck) applyLimit(detail limitObservation, quotaNow time.Time) {
 	if l.HTTPStatus != 429 || l.Health != "rate_limited" || !l.CheckedAt.Equal(detail.CheckedAt) {
 		return
 	}
 	switch detail.Reason {
 	case LimitShort, LimitWeekly:
-		if detail.ResetAt != nil && !detail.ResetAt.After(l.CheckedAt) {
+		if detail.ResetAt != nil && !detail.ResetAt.After(quotaNow) {
 			return
 		}
 		l.LimitReason, l.LimitResetAt = detail.Reason, detail.ResetAt
@@ -31,7 +31,7 @@ func (l *LiveCheck) applyLimit(detail limitObservation) {
 }
 
 func (r record) saveLimit(tx *sql.Tx, live *LiveCheck, result UsageResult) error {
-	live.applyLimit(limitObservation{live.CheckedAt, result.LimitReason, result.LimitResetAt})
+	live.applyLimit(limitObservation{live.CheckedAt, result.LimitReason, result.LimitResetAt}, r.QuotaNow(live.CheckedAt))
 	key := r.Provider + ".limit." + r.ID
 	if live.LimitReason == "" {
 		if r.Live == nil || r.Live.HTTPStatus != 429 {

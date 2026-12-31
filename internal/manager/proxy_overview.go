@@ -31,7 +31,7 @@ const proxyProfilesQuery = `SELECT f.id,f.name,f.enabled,active.profile_id IS NO
 	FROM profiles f
 	LEFT JOIN active_profiles active ON active.profile_id=f.id
 	LEFT JOIN profile_proxy_assignments a ON a.profile_id=f.id
-	LEFT JOIN outbound_proxies p ON p.id=a.proxy_id
+	LEFT JOIN timed_proxies p ON p.id=a.proxy_id
 	WHERE f.provider=? AND f.removed_at IS NULL`
 
 func (p *ProxyProfile) scan(row proxyRowScanner) error {
@@ -41,9 +41,9 @@ func (p *ProxyProfile) scan(row proxyRowScanner) error {
 
 // Re-read under the writer lock. A retry timer expiring is not a policy edit.
 func (p ProxyProfile) checkCurrent(ctx context.Context, tx *sql.Tx, provider string) error {
-	now := time.Now().UnixMilli()
 	var current ProxyProfile
-	err := current.scan(tx.QueryRowContext(ctx, proxyProfilesQuery+" AND f.id=?", now, now, provider, p.ID))
+	query, args := proxyNow().query(proxyProfilesQuery+" AND f.id=?", provider, p.ID)
+	err := current.scan(tx.QueryRowContext(ctx, query, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrProxyConflict
 	}
@@ -77,13 +77,12 @@ func (m *Manager) ProxyOverview(ctx context.Context) (ProxyOverview, error) {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return ProxyOverview{}, err
 	}
-	now := time.Now().UnixMilli()
 	fallback, err := m.proxyFallbackAllowed(ctx, tx)
 	if err != nil {
 		return ProxyOverview{}, err
 	}
-	query := proxyProfilesQuery
-	args := []any{now, now, m.provider.ID()}
+	var query string
+	args := []any{m.provider.ID()}
 	if version < 13 {
 		// Read-only previews can open catalogs that predate outbound routing.
 		query = `SELECT f.id,f.name,f.enabled,0,'direct','',1,0,'',0 FROM profiles f WHERE f.provider=?`
@@ -92,9 +91,10 @@ func (m *Manager) ProxyOverview(ctx context.Context) (ProxyOverview, error) {
 				FROM profiles f LEFT JOIN active_profiles active ON active.profile_id=f.id
 				WHERE f.provider=? AND f.removed_at IS NULL`
 		}
-		args = []any{m.provider.ID()}
 	} else {
-		result.Endpoints, err = readProxyEndpoints(ctx, tx, now)
+		clock := proxyClockAt(time.Now(), version)
+		query, args = clock.query(proxyProfilesQuery, m.provider.ID())
+		result.Endpoints, err = readProxyEndpoints(ctx, tx, clock)
 		if err != nil {
 			return ProxyOverview{}, err
 		}

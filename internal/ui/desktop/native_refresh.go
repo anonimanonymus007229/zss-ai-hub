@@ -31,7 +31,11 @@ func (ui *nativeUI) pollCached(gtx layout.Context) {
 		}
 	}
 	if ui.nextPoll.IsZero() {
-		ui.nextPoll = gtx.Now.Add(snapshotInterval)
+		interval := ui.display.interval
+		if interval == 0 {
+			interval = snapshotInterval
+		}
+		ui.nextPoll = gtx.Now.Add(interval)
 	}
 	if gtx.Now.Before(ui.nextPoll) {
 		gtx.Execute(op.InvalidateCmd{At: ui.nextPoll})

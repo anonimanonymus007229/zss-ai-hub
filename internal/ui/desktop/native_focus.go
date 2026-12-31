@@ -36,7 +36,7 @@ func (d *profileDialog) focus(gtx layout.Context) {
 	if d.provider == "" {
 		tags = []any{&d.providers[0], &d.providers[1], &d.close}
 	} else {
-		if d.adding() {
+		if d.choosesProvider() {
 			tags = append(tags, &d.back)
 		}
 		if d.needsName() {

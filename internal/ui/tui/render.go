@@ -15,6 +15,12 @@ const (
 	detailsHeight = 16
 )
 
+// Show the last measured balances, resets and refill count together during
+// a planned delay. The refill action checks availability separately.
+func showQuotaValues(p manager.Profile, now time.Time) bool {
+	return !cachedQuota(p) || ui.DeferredQuota(p, now)
+}
+
 func window(p manager.Profile, kind string) manager.QuotaWindow {
 	if p.Quota != nil {
 		for _, w := range p.Quota.Windows {
@@ -392,6 +398,9 @@ func (d *dashboard) footer(width int, now time.Time, fallback string) string {
 		timer := fmt.Sprintf("  %ds", max(0, int(now.Sub(d.started).Seconds())))
 		message = clipped(message, width-len(timer)) + timer
 	} else if message == "" {
+		if warning := ui.QuotaClockWarning(d.all); warning != "" {
+			return d.paint(clipped(warning, width), "33")
+		}
 		message = fallback
 	}
 	return clipped(message, width)

@@ -12,16 +12,18 @@ import (
 )
 
 type accountControls struct {
-	trigger, login, importLogin, outside widget.Clickable
-	menu                                 *accountMenu
-	dialog                               *profileDialog
-	notice, weekly                       string
-	noticeUntil                          time.Time
-	owner                                uintptr
-	pick                                 func(uintptr, bool) (string, error)
+	login, importLogin, outside widget.Clickable
+	menu                        *accountMenu
+	dialog                      *profileDialog
+	notice, weekly              string
+	noticeUntil                 time.Time
+	owner                       uintptr
+	pick, pickTool              func(uintptr, bool) (string, error)
 }
 
 type profileDialog struct {
+	panel                              *managementPanel
+	paths                              providerPaths
 	kind, provider, method             string
 	target                             profileRef
 	targetName                         string
@@ -53,14 +55,17 @@ func (d *profileDialog) targetPresent(s nativeWindowSnapshot) bool {
 	return false
 }
 
-func (d *profileDialog) adding() bool { return d.kind == "login" || d.kind == "import" }
+func (d *profileDialog) adding() bool          { return d.kind == "login" || d.kind == "import" }
+func (d *profileDialog) choosesProvider() bool { return d.adding() || d.kind == "provider-path" }
 func (d *profileDialog) optionalName() bool {
 	return d.kind == "login" && d.provider == "antigravity"
 }
 func (d *profileDialog) needsName() bool {
 	return d.adding() || d.kind == "rename" || d.kind == "remove"
 }
-func (d *profileDialog) needsPath() bool  { return d.kind == "import" && d.method != "current" }
+func (d *profileDialog) needsPath() bool {
+	return d.kind == "import" && d.method != "current" || d.kind == "provider-path" && d.method == "manual"
+}
 func (d *profileDialog) hasHistory() bool { return d.adding() && d.provider == "antigravity" }
 
 func (ui *nativeUI) openAccount(kind string) {
@@ -94,7 +99,10 @@ func (ui *nativeUI) openAccount(kind string) {
 		ui.accounts.dialog = d
 		return
 	}
-	if !d.adding() {
+	if kind == "provider-path" {
+		d.paths = ui.paths
+	}
+	if !d.choosesProvider() {
 		p := ui.selectedAccount()
 		if p == nil {
 			return
@@ -121,6 +129,10 @@ func (d *profileDialog) chooseProvider(provider string) {
 	d.initialFocus = true
 	d.path.SetText("")
 	switch d.kind {
+	case "provider-path":
+		d.method = "manual"
+		d.path.SetText(d.paths[provider].Path)
+		d.path.SetCaret(d.path.Len(), 0)
 	case "import":
 		d.method = "current"
 		if provider == "antigravity" {
@@ -135,6 +147,8 @@ type formOption struct{ value, title string }
 
 func (d *profileDialog) optionsForMethod() []formOption {
 	switch d.kind {
+	case "provider-path":
+		return []formOption{{"manual", "Choose file"}, {"auto", "Auto-detect"}}
 	case "login", "relogin":
 		if d.provider == "antigravity" {
 			return []formOption{{"browser", "Browser"}, {"paste", "Paste code"}}
@@ -179,7 +193,7 @@ func (d *profileDialog) request(s nativeWindowSnapshot) (accountRequest, string)
 		if !filepath.IsAbs(a.path) {
 			return a, "Choose a file or folder, or enter its full path."
 		}
-		if a.provider == "antigravity" && filepath.Base(filepath.Clean(a.path)) != ".gemini" {
+		if d.kind == "import" && a.provider == "antigravity" && filepath.Base(filepath.Clean(a.path)) != ".gemini" {
 			return a, "Choose the .gemini folder itself."
 		}
 	}
@@ -187,7 +201,11 @@ func (d *profileDialog) request(s nativeWindowSnapshot) (accountRequest, string)
 }
 
 func (ui *nativeUI) browseForImport(d *profileDialog) {
-	if ui.accounts.pick == nil {
+	pick := ui.accounts.pick
+	if d.kind == "provider-path" {
+		pick = ui.accounts.pickTool
+	}
+	if pick == nil {
 		d.err = "Enter the full path in the field."
 		return
 	}
@@ -195,7 +213,7 @@ func (ui *nativeUI) browseForImport(d *profileDialog) {
 	d.picking = results
 	owner, folder := ui.accounts.owner, d.method == "home"
 	go func() {
-		path, err := ui.accounts.pick(owner, folder)
+		path, err := pick(owner, folder)
 		results <- pickedPath{path, err}
 		if ui.ctx.Err() == nil && ui.invalidate != nil {
 			ui.invalidate()
@@ -218,7 +236,14 @@ func pressed(gtx layout.Context, name key.Name, mods key.Modifiers) bool {
 func (ui *nativeUI) accountInput(gtx layout.Context) bool {
 	c := &ui.accounts
 	if c.dialog != nil {
+		if c.dialog.panel != nil {
+			ui.panelInput(gtx, c.dialog)
+			return true
+		}
 		ui.dialogInput(gtx, c.dialog)
+		return true
+	}
+	if ui.tabInput(gtx) {
 		return true
 	}
 	if c.menu != nil {
@@ -227,11 +252,6 @@ func (ui *nativeUI) accountInput(gtx layout.Context) bool {
 	}
 	if ui.busy != "" {
 		return false
-	}
-	if c.trigger.Clicked(gtx) || pressed(gtx, key.NameF2, 0) {
-		gtx.Execute(key.FocusCmd{})
-		ui.openMenu()
-		return true
 	}
 	keyboard := !gtx.Focused(&ui.filter)
 	switch {
@@ -289,7 +309,7 @@ func (ui *nativeUI) dialogInput(gtx layout.Context, d *profileDialog) {
 		}
 		return
 	}
-	if d.adding() && d.back.Clicked(gtx) {
+	if d.choosesProvider() && d.back.Clicked(gtx) {
 		d.provider = ""
 		d.err = ""
 		d.initialFocus = true
@@ -324,7 +344,9 @@ func (ui *nativeUI) dialogInput(gtx layout.Context, d *profileDialog) {
 	for i, option := range d.optionsForMethod() {
 		if d.options[i].Clicked(gtx) && d.method != option.value {
 			d.method, d.err = option.value, ""
-			d.path.SetText("")
+			if d.kind != "provider-path" {
+				d.path.SetText("")
+			}
 		}
 	}
 	if d.hasHistory() {

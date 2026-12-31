@@ -103,10 +103,10 @@ func (d *dashboard) tableRow(l layout, p manager.Profile, selected, next bool, n
 	left := (l.health - len(label)) / 2
 	line += cell(strings.Repeat(" ", left), "") + cell(label, healthColor(p, label))
 	line += cell(strings.Repeat(" ", l.health-len(label)-left)+l.gap, "")
-	cached := cachedQuota(p)
+	showQuota := showQuotaValues(p, now)
 	short, week := window(p, "short"), window(p, "weekly")
 	var usage string
-	if cached && (short.RemainingPercent != nil || week.RemainingPercent != nil) {
+	if !showQuota && (short.RemainingPercent != nil || week.RemainingPercent != nil) {
 		usage = centered("Cached", usageWidth)
 	} else {
 		// Align the joining brackets, including when just one window is known.
@@ -122,16 +122,17 @@ func (d *dashboard) tableRow(l layout, p manager.Profile, selected, next bool, n
 			}
 		case "5h reset":
 			left, right := "-", "-"
-			if !cached {
-				left, right = resetCountdown(short.ResetAt, now), resetCountdown(week.ResetAt, now)
+			if showQuota {
+				quotaNow := p.QuotaNow(now)
+				left, right = resetCountdown(short.ResetAt, quotaNow), resetCountdown(week.ResetAt, quotaNow)
 				if p.WeeklyStartDue {
 					right = "start"
 				}
 			}
 			value = windowPair(left, right, shortResetWidth, col.size)
 		case "refills":
-			if !cached && p.Quota != nil && p.Quota.ResetCredits != nil {
-				value = fmt.Sprint(*p.Quota.ResetCredits)
+			if n := refills(p, now); n != nil {
+				value = fmt.Sprint(*n)
 			}
 		case "plan":
 			if p.Quota != nil {

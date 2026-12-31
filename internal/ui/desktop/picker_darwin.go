@@ -17,6 +17,14 @@ func pickImportPath(_ uintptr, folder bool) (string, error) {
 		prompt = "Select the saved profile folder"
 		choice = "choose folder with prompt " + appleScriptQuote(prompt)
 	}
+	return macPick(choice)
+}
+
+func pickProviderPath(_ uintptr, _ bool) (string, error) {
+	return macPick(`choose file with prompt "Select the codex or agy executable" with invisibles`)
+}
+
+func macPick(choice string) (string, error) {
 	output, err := exec.Command("/usr/bin/osascript", "-e", "POSIX path of ("+choice+")").CombinedOutput()
 	if err != nil {
 		// osascript reports a user cancellation as a non-zero exit. Leave the

@@ -23,6 +23,11 @@ const (
 // UsageResult contains only structured, displayable provider observations.
 // Missing values are unknown. In particular a missing percentage is not zero.
 type UsageResult struct {
+	// ServerTime is the provider's UTC reference for its absolute quota
+	// resets. An adapter without a reliable observation leaves it zero.
+	ServerTime time.Time
+	// Keep the monotonic reading until the manager commits the observation.
+	ReceivedAt    time.Time
 	Health        string
 	HTTPStatus    int
 	RetryAt       *time.Time

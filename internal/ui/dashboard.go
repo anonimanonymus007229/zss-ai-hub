@@ -38,7 +38,7 @@ func DashboardRole(p manager.Profile, eligible bool) RotationRole {
 }
 
 // A failed attempt updates Live independently of the last successful quota.
-// Keep historical balances in details, away from the live table and sort keys.
+// Both old and deferred readings retain their age in details and reports.
 func CachedQuota(p manager.Profile) bool {
 	if p.Quota == nil {
 		return false
@@ -48,6 +48,15 @@ func CachedQuota(p manager.Profile) bool {
 	}
 	return p.Live.CheckedAt.After(p.Quota.ObservedAt) || p.Live.HTTPStatus >= 300 ||
 		p.Live.Health != "" && p.Live.Health != "ready"
+}
+
+// DeferredQuota allows the table to show the last successful observation
+// during a planned delay. It never makes the profile eligible for selection.
+func DeferredQuota(p manager.Profile, now time.Time) bool {
+	return p.Health == "deferred" && p.Enabled && p.Status == "saved" &&
+		p.Live != nil && p.Live.Health == "ready" && p.Live.HTTPStatus < 300 &&
+		p.Live.NextCheckAt.After(now) && p.Quota != nil && !p.Quota.ObservedAt.IsZero() &&
+		p.Live.CheckedAt.Equal(p.Quota.ObservedAt)
 }
 
 // AGYFailureLabel describes a native worker outcome without inferring an

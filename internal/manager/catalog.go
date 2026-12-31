@@ -7,11 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
+
+	"zss.local/zai/internal/manager/catalogfile"
 
 	_ "modernc.org/sqlite"
 )
@@ -53,7 +52,7 @@ var migrations = []string{`
 	CREATE TABLE directory_migrations (
 		provider TEXT PRIMARY KEY NOT NULL
 	);
-`, schemaV2, `ALTER TABLE profiles ADD COLUMN cooldown_until TIMESTAMP;`, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16}
+`, schemaV2, `ALTER TABLE profiles ADD COLUMN cooldown_until TIMESTAMP;`, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17}
 
 func openCatalog(root string) (*sql.DB, error) {
 	path := filepath.Join(root, "catalog.sqlite3")
@@ -79,23 +78,8 @@ func openCatalog(root string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Escape query characters in the directory and keep Windows drive letters
-// inside the path component of the URI.
-func catalogURI(path string) string {
-	uri := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}
-	return uri.String()
-}
-
-func privateFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
-		return fmt.Errorf("%s must be a private regular file", filepath.Base(path))
-	}
-	return nil
-}
+func catalogURI(path string) string { return catalogfile.URI(path) }
+func privateFile(path string) error { return catalogfile.Private(path) }
 
 func (m *Manager) initialize() error {
 	// A normal listing can read the previous snapshot during a credential
@@ -135,6 +119,11 @@ func (m *Manager) initialize() error {
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.Exec(migrations[i]); err != nil {
 			return fmt.Errorf("migrate catalog to version %d: %w", i+1, err)
+		}
+		if i+1 == proxyCooldownVersion {
+			if err := migrateProxyCooldowns(tx, proxyNow()); err != nil {
+				return fmt.Errorf("migrate proxy cooldowns: %w", err)
+			}
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
 			return err

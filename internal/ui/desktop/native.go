@@ -27,9 +27,10 @@ func runDesktop(ctx context.Context, cli string) error {
 	w.Option(app.Title("Z AI Hub"), app.Size(1180, 760), app.MinSize(720, 460))
 	ui.invalidate = w.Invalidate
 	ui.accounts.pick = pickImportPath
+	ui.accounts.pickTool = pickProviderPath
 	ui.signIn = func(ctx context.Context, args []string) ([]byte, error) { return signInCommand(ctx, cli, args) }
 	go func() {
-		ui.start(action{Action: "snapshot"})
+		ui.initialize()
 		var ops op.Ops
 		for {
 			switch e := w.Event().(type) {

@@ -6,16 +6,26 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"zss.local/zai/internal/manager"
 )
 
 type nativeWindowSnapshot struct {
-	Accounts        []nativeAccount `json:"accounts"`
-	MonitorStatus   string          `json:"monitor_status"`
-	MonitorError    string          `json:"monitor_error"`
-	RelayStatus     string          `json:"relay_status"`
-	RelayClients    int             `json:"relay_clients"`
-	SwitchSupported bool            `json:"switch_supported"`
-	RelayRequests   int             `json:"relay_requests"`
+	AutoStart       bool                  `json:"auto_start"`
+	MonitorWatch    bool                  `json:"monitor_watch"`
+	RelayTemporary  bool                  `json:"relay_temporary"`
+	RelayProxy      bool                  `json:"relay_proxy"`
+	Preview         manager.SwitchPreview `json:"preview"`
+	AGYPreview      manager.SwitchPreview `json:"agy_preview"`
+	Features        manager.Features      `json:"features"`
+	ClockWarning    string                `json:"clock_warning"`
+	Accounts        []nativeAccount       `json:"accounts"`
+	MonitorStatus   string                `json:"monitor_status"`
+	MonitorError    string                `json:"monitor_error"`
+	RelayStatus     string                `json:"relay_status"`
+	RelayClients    int                   `json:"relay_clients"`
+	SwitchSupported bool                  `json:"switch_supported"`
+	RelayRequests   int                   `json:"relay_requests"`
 }
 
 type nativeProxySnapshot struct {
@@ -57,23 +67,26 @@ type nativeProxyPolicy struct {
 }
 
 type nativeAccount struct {
-	ID            string       `json:"id"`
-	Name          string       `json:"name"`
-	Provider      string       `json:"provider"`
-	QuotaFamily   string       `json:"quota_family"`
-	CooldownUntil *time.Time   `json:"cooldown_until"`
-	Role          string       `json:"role"`
-	Label         string       `json:"label"`
-	Health        string       `json:"health"`
-	Enabled       bool         `json:"enabled"`
-	Priority      bool         `json:"priority"`
-	QueuePosition int          `json:"queue_position"`
-	Active        bool         `json:"active"`
-	Next          bool         `json:"next"`
-	Eligible      bool         `json:"eligible"`
-	Cached        bool         `json:"cached"`
-	Live          *nativeLive  `json:"live"`
-	Quota         *nativeQuota `json:"quota"`
+	RefreshIntervalSeconds int64        `json:"refresh_interval_seconds"`
+	QuotaOffsetSeconds     int64        `json:"quota_offset_seconds"`
+	ID                     string       `json:"id"`
+	Name                   string       `json:"name"`
+	Provider               string       `json:"provider"`
+	QuotaFamily            string       `json:"quota_family"`
+	CooldownUntil          *time.Time   `json:"cooldown_until"`
+	Role                   string       `json:"role"`
+	Label                  string       `json:"label"`
+	Health                 string       `json:"health"`
+	Enabled                bool         `json:"enabled"`
+	Priority               bool         `json:"priority"`
+	QueuePosition          int          `json:"queue_position"`
+	Active                 bool         `json:"active"`
+	Next                   bool         `json:"next"`
+	Eligible               bool         `json:"eligible"`
+	Cached                 bool         `json:"cached"`
+	DeferredQuota          bool         `json:"deferred_quota"`
+	Live                   *nativeLive  `json:"live"`
+	Quota                  *nativeQuota `json:"quota"`
 }
 
 type nativeLive struct {
@@ -82,22 +95,29 @@ type nativeLive struct {
 }
 
 type nativeQuota struct {
+	ObservedAt   time.Time      `json:"observed_at"`
 	Plan         string         `json:"plan"`
 	ResetCredits *int           `json:"reset_credits"`
 	Windows      []nativeWindow `json:"windows"`
 }
 
 type nativeWindow struct {
+	PoolLabel        string     `json:"pool_label"`
+	Label            string     `json:"label"`
 	Pool             string     `json:"pool"`
 	Window           string     `json:"window"`
 	RemainingPercent *float64   `json:"remaining_percent"`
 	ResetAt          *time.Time `json:"reset_at"`
 }
 
+func (p nativeAccount) showQuotaValues() bool {
+	return !p.Cached || p.DeferredQuota
+}
+
 // Only show the selected quota family. The CLI may also return balances
 // for alternate pools with the same window names.
 func (p nativeAccount) readings() (short, weekly nativeWindow) {
-	if p.Cached || p.Quota == nil {
+	if !p.showQuotaValues() || p.Quota == nil {
 		return
 	}
 	family := p.QuotaFamily

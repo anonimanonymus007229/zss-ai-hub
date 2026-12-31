@@ -93,6 +93,7 @@ var helpSections = []helpSection{
 	{"Settings  [F5]", []shortcut{
 		{"G", "Features and startup"},
 		{"H", "View paths and storage"},
+		{"Providers", "Set Codex and AGY paths"},
 		{"6", "Capture live token"},
 		{"3", "Restart Codex daemon"},
 		{"Y", "Acknowledge restart"},

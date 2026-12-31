@@ -25,6 +25,18 @@ func pickImportPath(_ uintptr, folder bool) (string, error) {
 			{"yad", "--file-selection"},
 		}
 	}
+	return linuxPick(commands)
+}
+
+func pickProviderPath(_ uintptr, _ bool) (string, error) {
+	return linuxPick([][]string{
+		{"zenity", "--file-selection", "--title=Select the codex or agy executable"},
+		{"kdialog", "--getopenfilename", ".", "*", "--title", "Select the codex or agy executable"},
+		{"yad", "--file-selection"},
+	})
+}
+
+func linuxPick(commands [][]string) (string, error) {
 	for _, args := range commands {
 		output, err := exec.Command(args[0], args[1:]...).Output()
 		if err != nil {

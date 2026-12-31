@@ -16,11 +16,10 @@ func (m *Manager) ProbeRelayQuota(ctx context.Context, target RelayBinding, star
 	if !target.AllowsQuotaRetry() || !target.validRequestStart(started) {
 		return RelayGrant{}, false
 	}
-	until, windows := m.confirmRelayQuota(ctx, target, started)
+	until := m.confirmRelayQuota(ctx, &target, started)
 	if until.IsZero() {
 		return RelayGrant{}, false
 	}
-	target.limitReason, target.limitResetAt = exhaustedWindow(quotaFamilies(m.provider).Primary, windows, time.Now())
 	replacement, confirmed, err := m.selectRelayRetry(ctx, target, started, retry, until)
 	if err != nil {
 		return RelayGrant{}, confirmed
@@ -32,10 +31,10 @@ func (m *Manager) ProbeRelayQuota(ctx context.Context, target RelayBinding, star
 	return grant, confirmed
 }
 
-func (m *Manager) confirmRelayQuota(ctx context.Context, target RelayBinding, started time.Time) (time.Time, []QuotaWindow) {
+func (m *Manager) confirmRelayQuota(ctx context.Context, target *RelayBinding, started time.Time) time.Time {
 	adapter, ok := m.provider.(provider.Usage)
 	if !ok {
-		return time.Time{}, nil
+		return time.Time{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -55,35 +54,40 @@ func (m *Manager) confirmRelayQuota(ctx context.Context, target RelayBinding, st
 		return nil
 	})
 	if err != nil {
-		return time.Time{}, nil
+		return time.Time{}
 	}
 	defer m.db.Exec("DELETE FROM usage_jobs WHERE profile_id=? AND job_id=?", target.ID, job.token)
 	if job.raw == nil || !hmac.Equal(job.record.digest, target.digest) {
-		return time.Time{}, nil
+		return time.Time{}
 	}
 
 	// Keep this observation local to the rejected request. Normal usage
 	// checks can renew or reschedule accounts. A probe only reads quota.
 	var result UsageResult
+	ctx = provider.WithQuotaOffset(ctx, job.record.quotaOffset())
 	if target.egress.Proxy != nil {
 		result, err = m.routedUsage(ctx, job.raw, target.egress)
 	} else {
 		result, err = adapter.CheckUsage(ctx, job.raw)
 	}
 	if err != nil || ctx.Err() != nil || result.Health != "ready" || !jobActive(ctx, m.db, job) {
-		return time.Time{}, nil
+		return time.Time{}
 	}
 	quota := adapter.SelectionQuota(result)
 	if !quota.Exhausted {
-		return time.Time{}, nil
+		return time.Time{}
 	}
 	now := time.Now()
+	if !result.ServerTime.IsZero() {
+		job.record.QuotaOffsetSeconds = quotaOffset(result.ServerNow(), now)
+	}
 	until := now.Add(20 * time.Second)
-	if quota.ValidUntil != nil && quota.ValidUntil.Before(until) {
-		until = *quota.ValidUntil
+	if quota.ValidUntil != nil && job.record.localReset(*quota.ValidUntil).Before(until) {
+		until = job.record.localReset(*quota.ValidUntil)
 	}
 	if !until.After(now) {
-		return time.Time{}, nil
+		return time.Time{}
 	}
-	return until, result.Windows
+	target.limitReason, target.limitResetAt = exhaustedWindow(quotaFamilies(m.provider).Primary, result.Windows, job.record.QuotaNow(now))
+	return until
 }

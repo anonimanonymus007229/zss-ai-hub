@@ -38,22 +38,32 @@ func setupShellOnStart(ctx context.Context, m *manager.Manager) string {
 	var result shellStatus
 	missingCodex := false
 	err := m.ConfigureShell(ctx, name, true, true, func() error {
-		_, lookupErr := exec.LookPath("codex")
+		_, lookupErr := codex.LookupCLI()
 		missingCodex = lookupErr != nil
 		var err error
 		result, err = configureShellFiles(ctx, name, "enable", true)
 		return err
 	})
+	pathChanged, pathErr := setupAppPath(ctx, m, name)
 	var notice string
 	switch {
-	case errors.Is(err, errShellConflict), errors.Is(err, errShellMarkers):
-		notice = "Custom codex wrapper kept. Check zai status shell."
+	case errors.Is(err, errShellConflict):
+		notice = "Custom codex function or alias kept. Run zai doctor."
+	case errors.Is(err, errShellMarkers):
+		notice = "Custom or duplicate ZAI shell block kept. Run zai doctor."
 	case err != nil:
-		notice = "Shell setup failed. Check zai status shell."
+		notice = "Shell setup failed. Run zai doctor."
 	case missingCodex:
-		notice = "Shell ready. Codex must be on your terminal PATH."
+		notice = "Shell ready. Choose Codex in Settings > Providers."
+	case result.Changed && pathChanged:
+		notice = "Open a new terminal to use zai and codex."
 	case result.Changed:
 		notice = "ZAI linked to codex. Open a new terminal."
+	case pathChanged:
+		notice = "Open a new terminal to use zai."
+	}
+	if pathErr != nil {
+		notice = strings.TrimSpace(notice + "\nCould not add zai to PATH. Run zai doctor.")
 	}
 	if agy := setupAGYShellOnStart(ctx, m); agy != "" {
 		if notice != "" {
@@ -67,6 +77,11 @@ func setupShellOnStart(ctx context.Context, m *manager.Manager) string {
 // A desktop launcher may find its sibling CLI outside the shell's PATH.
 // Quote it as one literal word, never as shell source or a command string.
 func shellLauncher() (string, error) {
+	// A second Terminal window can have another version of zai on PATH.
+	// Always use the CLI belonging to the app that installed the wrapper.
+	if cli := appCLI(); cli != "" {
+		return shellQuote(cli), nil
+	}
 	if _, err := exec.LookPath("zai"); err == nil {
 		return "zai", nil
 	}
@@ -81,6 +96,10 @@ func quotedExecutable() string {
 	if err != nil || !filepath.IsAbs(path) || strings.ContainsAny(path, "\n\r") {
 		return ""
 	}
+	return shellQuote(path)
+}
+
+func shellQuote(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 }
 
@@ -104,6 +123,9 @@ func shellCommand(ctx context.Context, command string, args []string, terminal m
 			return err
 		}
 		init := strings.TrimPrefix(shellBlock(name, launcher), "\n")
+		if cli := appCLI(); cli != "" {
+			init += appPathBlock(cli)
+		}
 		if asJSON {
 			return json.NewEncoder(terminal.Out).Encode(map[string]any{target: map[string]string{"init": init}})
 		}
