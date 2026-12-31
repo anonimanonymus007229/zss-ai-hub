@@ -280,3 +280,10 @@ func TestOptionalAGYSignInName(t *testing.T) {
 		t.Fatal("expected Codex sign-in without name to fail validation")
 	}
 }
+
+func TestEmbeddedAntigravityIconLoads(t *testing.T) {
+	op := loadEmbeddedPNG("assets/antigravity.png")
+	if op.Size().X != 128 || op.Size().Y != 128 {
+		t.Fatalf("unexpected antigravity icon size: %v", op.Size())
+	}
+}

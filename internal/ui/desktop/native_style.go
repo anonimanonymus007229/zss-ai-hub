@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	_ "image/png"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -23,7 +25,8 @@ type nativeStyle struct {
 	surface, bar, line, rule, muted, track color.NRGBA
 	green, blue, orange, red               color.NRGBA
 	selectedFill, activeFill, nextFill, hover color.NRGBA
-	icons                                  struct {
+	agyIcon                                   paint.ImageOp
+	icons                                     struct {
 		refresh, usage, swap, cloud, arrow, people                                                *widget.Icon
 		add, folder, down, key, edit, activate, power, hold, restore, remove, back, done, forward *widget.Icon
 		info, search, close, star, unstar                                                         *widget.Icon
@@ -68,7 +71,20 @@ func newNativeStyle() nativeStyle {
 	s.icons.close = mustIcon(icons.NavigationClose)
 	s.icons.star = mustIcon(icons.ToggleStar)
 	s.icons.unstar = mustIcon(icons.ToggleStarBorder)
+	s.agyIcon = loadEmbeddedPNG("assets/antigravity.png")
 	return s
+}
+
+func loadEmbeddedPNG(path string) paint.ImageOp {
+	raw, err := assets.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		panic(err)
+	}
+	return paint.NewImageOp(img)
 }
 
 func mustIcon(data []byte) *widget.Icon {
@@ -121,16 +137,8 @@ func (s *nativeStyle) providerIcon(provider string) layout.Widget {
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		side := gtx.Dp(18)
-		k := float32(side) / 24
-		at := func(x, y float32) f32.Point { return f32.Pt(x*k, y*k) }
-		var p clip.Path
-		p.Begin(gtx.Ops)
-		p.MoveTo(at(2, 19))
-		p.QuadTo(at(6, 18), at(9, 8))
-		p.CubeTo(at(10.5, 3), at(13.5, 3), at(15, 8))
-		p.QuadTo(at(18, 18), at(22, 19))
-		paint.FillShape(gtx.Ops, s.blue, clip.Stroke{Path: p.End(), Width: 2.4 * k}.Op())
-		return layout.Dimensions{Size: image.Pt(side, side)}
+		gtx.Constraints = layout.Exact(image.Pt(side, side))
+		return widget.Image{Src: s.agyIcon, Fit: widget.Contain}.Layout(gtx)
 	}
 }
 

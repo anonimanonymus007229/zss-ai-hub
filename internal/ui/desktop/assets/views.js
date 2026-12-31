@@ -39,7 +39,9 @@ const paths = {
   credit: "M4 6h16v4q-4 2 0 4v4H4v-4q4-2 0-4z M13 6v3m0 3v1m0 3v2",
 };
 const icon = (name) =>
-  `<svg class="icon ${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+  name === "agy"
+    ? `<img class="icon agy" src="/antigravity.svg" alt="" aria-hidden="true">`
+    : `<svg class="icon ${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 document.querySelectorAll("i[data-icon]").forEach((i) => (i.outerHTML = icon(i.dataset.icon)));
 
 let data,
