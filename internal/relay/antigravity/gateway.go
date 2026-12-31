@@ -253,6 +253,7 @@ func ServeGeminiGateway(ctx context.Context, listener net.Listener, backend Gemi
 }
 
 type gatewayDecision struct {
+	kind      string
 	answer    chan string
 	cancel    chan struct{}
 	callID    string
@@ -367,7 +368,7 @@ func (g *GeminiGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if request.Answer != "" {
+	if request.Answer != "" || request.CancelDecision {
 		g.answer(w, r, request)
 		return
 	}
@@ -412,7 +413,7 @@ func (g *GeminiGateway) run(session *gatewaySession, request GeminiRequest) {
 				}
 				return "", nil
 			}
-			decision := &gatewayDecision{answer: make(chan string, 1), cancel: make(chan struct{})}
+			decision := &gatewayDecision{kind: event.Kind, answer: make(chan string, 1), cancel: make(chan struct{})}
 			decision.callID = uuid.NewString()
 			callUUID, _ := uuid.Parse(decision.callID)
 			decision.signature = base64.StdEncoding.EncodeToString(callUUID[:])
@@ -560,14 +561,51 @@ func (g *GeminiGateway) answer(w http.ResponseWriter, r *http.Request, request G
 		http.Error(w, "AGY decision is no longer pending", http.StatusConflict)
 		return
 	}
+	if request.CancelDecision {
+		if decision.kind == "permission" {
+			select {
+			case decision.answer <- "reject_once":
+			case <-r.Context().Done():
+				decision.answered.Store(false)
+				http.Error(w, "AGY request cancelled", http.StatusRequestTimeout)
+				return
+			}
+			g.stream(w, r, request.Conversation, session)
+			return
+		}
+		decision.once.Do(func() { close(decision.cancel) })
+		g.stream(w, r, request.Conversation, session)
+		return
+	}
+	answer := request.Answer
+	if decision.kind == "permission" {
+		answer = normalizePermissionAnswer(answer)
+	}
 	select {
-	case decision.answer <- request.Answer:
+	case decision.answer <- answer:
 	case <-r.Context().Done():
 		decision.answered.Store(false)
 		http.Error(w, "AGY request cancelled", http.StatusRequestTimeout)
 		return
 	}
 	g.stream(w, r, request.Conversation, session)
+}
+
+func normalizePermissionAnswer(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "allow_once", "allow once", "1":
+		return "allow_once"
+	case "reject_once", "deny", "2":
+		return "reject_once"
+	}
+	if strings.Contains(s, "reject_once") || strings.Contains(s, "deny") || strings.Contains(s, "skip") {
+		return "reject_once"
+	}
+	if strings.Contains(s, "allow_once") || strings.Contains(s, "allow once") {
+		return "allow_once"
+	}
+	return "reject_once"
 }
 
 func (g *GeminiGateway) stream(w http.ResponseWriter, r *http.Request, id string, session *gatewaySession) {
