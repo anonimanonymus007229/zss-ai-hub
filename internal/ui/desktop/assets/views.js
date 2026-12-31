@@ -128,16 +128,16 @@ function advice(p) {
       return "Try again after " + date(p.live.retry_at) + ".";
     if (p.label === "overloaded") return "The model is overloaded. Try again later.";
     if (p.label === "rate limited") return "Requests are rate limited. Try again later.";
-    return "Check usage to verify the latest quota.";
+    return "Sync usage to verify the latest quota.";
   }
   if (isError(p))
     return (
       "The last check failed. " +
       (p.live?.retry_at
         ? "Try again after " + date(p.live.retry_at) + "."
-        : "Check usage again or review the profile in the terminal.")
+        : "Sync usage again or review the profile in the terminal.")
     );
-  if (p.health === "pending" || p.cached) return "Check usage for a current reading.";
+  if (p.health === "pending" || p.cached) return "Sync usage for a current reading.";
   if (p.health === "depleted") return "This profile has no usable quota right now.";
   return "";
 }
@@ -150,7 +150,7 @@ function infoPanel(p) {
     live = p.live,
     relay = p.relay;
   if (section === "pools") {
-    if (!q?.windows?.length) return "<p>No saved balances. Check usage for a current reading.</p>";
+    if (!q?.windows?.length) return "<p>No saved balances. Sync usage for a current reading.</p>";
     return `<div class="pool-list">${q.windows
       .map(
         (w) =>
@@ -240,7 +240,7 @@ function detailView() {
     <div class="tabs" role="group" aria-label="Profile information">${tabs.map(([id, label]) => `<button data-section="${id}" aria-controls="details" aria-expanded="${id === section}">${label}${icon(id === section ? "down" : "up")}</button>`).join("")}</div>
     <div class="buttons">
       <button data-action="manage" class="square" aria-label="Manage profile" title="Manage profile">${icon("edits")}</button>
-      <button class="outline" data-action="check" ${p.enabled ? "" : "disabled"}>${icon("refresh")}Check usage</button>
+      <button class="outline" data-action="check" ${p.enabled ? "" : "disabled"}>${icon("refresh")}Sync usage</button>
       ${rotation(p)}
     </div>
   </div>

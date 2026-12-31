@@ -300,7 +300,7 @@ func (ui *nativeUI) detailsPanel(gtx layout.Context) layout.Dimensions {
 					layout.Rigid(ui.label(detail, 12, ui.muted)),
 				)
 			}),
-			layout.Rigid(ui.button(&ui.check, ui.icons.usage, "Check usage", false, available && p.Enabled)),
+			layout.Rigid(ui.button(&ui.check, ui.icons.usage, "Sync usage", false, available && p.Enabled)),
 			layout.Rigid(ui.button(&ui.next, ui.icons.swap, "Switch to next", true, available && next != nil)),
 		)
 	}))

@@ -135,13 +135,13 @@ func (a accountRequest) failure(err error) string {
 	case a.kind == "import":
 		return "Check that the Codex home has a file-based login that hasn’t already been imported."
 	case a.kind == "switch" || a.kind == "next":
-		return "The profile may no longer be ready. Refresh and check usage before switching."
+		return "The profile may no longer be ready. Refresh and sync usage before switching."
 	case a.kind == "start-weekly" && errors.Is(err, context.Canceled):
-		return "Weekly starts stopped. Some pings may have been sent. Check usage before retrying."
+		return "Weekly starts stopped. Some pings may have been sent. Sync usage before retrying."
 	case a.kind == "start-weekly":
 		return "Could not start weekly windows. Check the Codex installation and try again."
 	case a.kind == "check":
-		return "Could not check usage. Check the provider connection and try again."
+		return "Could not sync usage. Check the provider connection and try again."
 	case a.kind == "rename":
 		return "Try another name. Removed profiles still reserve their names."
 	default:
