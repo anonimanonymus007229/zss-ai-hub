@@ -46,7 +46,7 @@ func (s *profileSnapshot) planRefreshes(forecast map[string]bool) {
 			continue
 		}
 		var plan refreshPlan
-		plan.deferCheck(r, s.now, *r.Quota.Selection.ResetAt, "short_reset")
+		plan.deferCheck(r, s.now, r.localReset(*r.Quota.Selection.ResetAt), "short_reset")
 		s.plans[r.ID] = plan
 	}
 }
@@ -69,12 +69,40 @@ func (r record) canDeferCheck(now time.Time) bool {
 		live.RetryAt != nil || live.CheckedAt.IsZero() || live.CheckedAt.After(now) ||
 		!live.NextCheckAt.Equal(live.CheckedAt.Add(DefaultRefreshInterval)) ||
 		q == nil || !q.ObservedAt.Equal(live.CheckedAt) || q.Selection.Incomplete ||
-		r.weeklyCountdown.AwaitingConfirmation || fullCodexQuota(q) && !r.weeklyCountdown.Anchored {
+		r.weeklyCountdown.AwaitingConfirmation {
 		return false
 	}
+	now = r.QuotaNow(now)
 	b := q.Selection
-	return b.Remaining != nil && b.WeeklyRemaining != nil && b.ResetAt != nil && b.ResetAt.After(now) &&
-		b.WeeklyResetAt != nil && b.WeeklyResetAt.After(now) && (b.ValidUntil == nil || b.ValidUntil.After(now))
+	if b.Remaining == nil || b.WeeklyRemaining == nil || b.ResetAt == nil || !b.ResetAt.After(now) ||
+		b.WeeklyResetAt == nil || !b.WeeklyResetAt.After(now) || b.ValidUntil != nil && !b.ValidUntil.After(now) {
+		return false
+	}
+	if !hasRefreshWindows(q.Windows, r.PrimaryFamily(), now) {
+		return false
+	}
+	// A confirmed date from an earlier week cannot establish that the
+	// current full window is counting down.
+	state := r.weeklyCountdown
+	return !fullCodexQuota(q) || state.Anchored && state.ResetAt != nil && state.ResetAt.After(now) &&
+		state.ResetAt.Sub(*b.WeeklyResetAt).Abs() <= weeklyResetTolerance
+}
+
+// Check the provider readings as well as the saved ranking. An incomplete
+// snapshot must stay on the normal schedule until both windows are known.
+func hasRefreshWindows(windows []QuotaWindow, family string, now time.Time) bool {
+	var short, weekly bool
+	for _, w := range windows {
+		if w.Pool != family || w.Window != "short" && w.Window != "weekly" {
+			continue
+		}
+		if w.RemainingPercent == nil || w.ResetAt == nil || !w.ResetAt.After(now) {
+			return false
+		}
+		short = short || w.Window == "short"
+		weekly = weekly || w.Window == "weekly"
+	}
+	return short && weekly
 }
 
 func (p *refreshPlan) deferCheck(r record, now, until time.Time, reason string) {
@@ -82,9 +110,12 @@ func (p *refreshPlan) deferCheck(r record, now, until time.Time, reason string) 
 	if r.weeklyHint.After(r.Live.CheckedAt) && !r.weeklyHint.After(now) {
 		return
 	}
-	for _, limit := range []*time.Time{r.ExpiresAt, r.Quota.Selection.ValidUntil, r.Quota.Selection.ResetAt, r.Quota.Selection.WeeklyResetAt} {
-		if limit != nil && limit.Before(until) {
-			until = *limit
+	if r.ExpiresAt != nil && r.ExpiresAt.Before(until) {
+		until = *r.ExpiresAt
+	}
+	for _, limit := range []*time.Time{r.Quota.Selection.ValidUntil, r.Quota.Selection.ResetAt, r.Quota.Selection.WeeklyResetAt} {
+		if limit != nil && r.localReset(*limit).Before(until) {
+			until = r.localReset(*limit)
 		}
 	}
 	if until.After(r.Live.NextCheckAt) {

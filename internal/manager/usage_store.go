@@ -20,7 +20,7 @@ func (r record) keepHealthOnDisconnect(now time.Time) bool {
 		return true
 	}
 	if live.Health == "rate_limited" {
-		return live.NextCheckAt.After(now) || live.LimitResetAt != nil && live.LimitResetAt.After(now)
+		return live.NextCheckAt.After(now) || live.LimitResetAt != nil && live.LimitResetAt.After(r.QuotaNow(now))
 	}
 	return r.relayWaiting(now) && live.Health != "network_error" ||
 		live.Health == "ready" && r.freshQuota(now) && r.Quota.Selection.Exhausted
@@ -37,8 +37,8 @@ func (r record) deferDisconnectedCheck(tx *sql.Tx, now time.Time) error {
 		live.Health = "stale"
 	}
 	next := now.Add(time.Minute)
-	if reset := live.LimitResetAt; reset != nil && reset.After(now) && reset.Before(next) {
-		next = *reset
+	if reset := live.LimitResetAt; reset != nil && reset.After(r.QuotaNow(now)) && r.localReset(*reset).Before(next) {
+		next = r.localReset(*reset)
 	}
 	if live.RetryAt != nil && live.RetryAt.After(next) {
 		next = *live.RetryAt
@@ -60,7 +60,7 @@ func saveUsage(tx *sql.Tx, adapter provider.QuotaSelector, r *record, result Usa
 				if w.ResetAt == nil {
 					continue
 				}
-				reset := *w.ResetAt
+				reset := r.localReset(*w.ResetAt)
 				if !reset.After(now) {
 					reset = now.Add(time.Minute)
 				}
@@ -68,8 +68,8 @@ func saveUsage(tx *sql.Tx, adapter provider.QuotaSelector, r *record, result Usa
 					next = reset
 				}
 			}
-		} else if selection := adapter.SelectionQuota(result); selection.ValidUntil != nil && selection.ValidUntil.Before(next) {
-			next = *selection.ValidUntil
+		} else if selection := adapter.SelectionQuota(result); selection.ValidUntil != nil && r.localReset(*selection.ValidUntil).Before(next) {
+			next = r.localReset(*selection.ValidUntil)
 			if !next.After(now) {
 				result.Health = "stale"
 				next = now.Add(time.Minute)
@@ -83,7 +83,7 @@ func saveUsage(tx *sql.Tx, adapter provider.QuotaSelector, r *record, result Usa
 			if err != nil {
 				return err
 			}
-			next = policy.poolDeadline(next, now, result.Windows)
+			next = policy.poolDeadline(r.Profile, next, now, result.Windows)
 		}
 	case "unsupported", "auth_required", "verification_required":
 		// Expired and API-key profiles can be repaired outside ZAI.

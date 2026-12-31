@@ -19,12 +19,13 @@ func (s *worker) rejection(ctx context.Context, w http.ResponseWriter, session *
 	if code < 400 || code > 599 {
 		code = 502
 	}
-	retry := retryTime(resp.Header.Get("Retry-After"))
+	observed := time.Now().UTC().Add(grant.QuotaOffset)
+	retry := retryTime(resp.Header.Get("Retry-After"), grant.QuotaOffset)
 	var limit manager.RelayLimitEvidence
 	if code == http.StatusTooManyRequests {
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxQuotaError+1))
 		if err == nil && len(raw) <= maxQuotaError {
-			limit = s.provider.InspectRelayLimit(resp.Header, raw)
+			limit = s.provider.InspectRelayLimitAt(resp.Header, raw, observed)
 		}
 	}
 	resp.Body.Close()
@@ -188,14 +189,15 @@ func (s *worker) quotaDecision(ctx context.Context, session *commandSession, bin
 	return manager.RelayGrant{}, confirmed
 }
 
-func retryTime(value string) *time.Time {
+func retryTime(value string, offset time.Duration) *time.Time {
 	now := time.Now().UTC()
 	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
 		at := now.Add(time.Duration(seconds) * time.Second)
 		return &at
 	}
-	if at, err := http.ParseTime(value); err == nil && at.After(now) {
-		return &at
+	if at, err := http.ParseTime(value); err == nil && at.After(now.Add(offset)) {
+		local := at.Add(-offset)
+		return &local
 	}
 	return nil
 }

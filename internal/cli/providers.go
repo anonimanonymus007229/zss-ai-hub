@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 
 	"zss.local/zai/internal/manager"
+	"zss.local/zai/internal/manager/catalogfile"
 	"zss.local/zai/internal/providers"
 	"zss.local/zai/internal/providers/antigravity"
 	"zss.local/zai/internal/providers/codex"
+	"zss.local/zai/internal/providers/executable"
 )
 
 func listProviders(out io.Writer, jsonOutput bool) error {
@@ -66,17 +66,7 @@ func commandsFor(id string) (providerCommands, error) {
 	}
 }
 
-func managerRoot() (string, error) {
-	root := os.Getenv("ZAI_HOME")
-	if root == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(configDir, "zai")
-	}
-	return filepath.Abs(root)
-}
+func managerRoot() (string, error) { return catalogfile.Root() }
 
 // Commands without a provider argument still target the Codex catalog.
 func codexManager() (*manager.Manager, error) {
@@ -85,4 +75,63 @@ func codexManager() (*manager.Manager, error) {
 		return nil, err
 	}
 	return c.openManager()
+}
+
+const providerPathUsage = "usage: zai providers [--paths | --detect | codex|agy --path FILE | codex|agy --auto] [--json]"
+
+func providerPathsCommand(ctx context.Context, args []string, out io.Writer, asJSON bool) error {
+	list := len(args) == 1 && (args[0] == "--paths" || args[0] == "--detect")
+	set := len(args) == 2 && args[1] == "--auto" || len(args) == 3 && args[1] == "--path" && args[2] != ""
+	if !list && !set {
+		return errors.New(providerPathUsage)
+	}
+	id := args[0]
+	if id == "agy" {
+		id = executable.AGY
+	}
+	if set && id != executable.Codex && id != executable.AGY {
+		return errors.New(providerPathUsage)
+	}
+	m, err := codexManager()
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	if set {
+		path := ""
+		if len(args) == 3 {
+			path = args[2]
+		}
+		if _, err := m.ConfigureProvider(ctx, id, path); err != nil {
+			return err
+		}
+	}
+	var paths map[string]executable.Tool
+	if args[0] == "--detect" {
+		paths, err = m.DetectProviders(ctx)
+	} else {
+		paths, err = m.ProviderPaths(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(map[string]any{"provider_paths": paths})
+	}
+	for _, key := range []string{executable.Codex, executable.AGY} {
+		if set && id != key {
+			continue
+		}
+		t := paths[key]
+		if t.Path == "" {
+			fmt.Fprintf(out, "%s   unavailable\n", key)
+			continue
+		}
+		fmt.Fprintf(out, "%s   %s (%s)", key, t.Version, t.Method)
+		if args[0] == "--paths" {
+			fmt.Fprintf(out, "   %s", t.Path)
+		}
+		fmt.Fprintln(out)
+	}
+	return nil
 }

@@ -22,7 +22,8 @@ type RelayGrant struct {
 	retry             *relayRetry
 	revalidate        bool
 	egress            proxy.Route
-	ProfileID         string `json:"-"`
+	QuotaOffset       time.Duration `json:"-"`
+	ProfileID         string        `json:"-"`
 	provider.RelayCredential
 }
 
@@ -305,7 +306,7 @@ func (m *Manager) routeRelayGrant(ctx context.Context, adapter provider.Relay, r
 	policy, policyErr := m.readPolicy(tx)
 	allowAuto := policyErr == nil && policy.Mode == "auto"
 	return RelayGrant{
-		ProfileID: r.ID, RelayCredential: credential,
+		ProfileID: r.ID, RelayCredential: credential, QuotaOffset: current.quotaOffset(),
 		digest: r.digest, activation: activation, egress: route,
 		quotaRetryAllowed: binding.quotaRetryAllowed && allowAuto && !policy.QuotaPaused,
 		authRetryAllowed:  binding.authRetryAllowed && allowAuto,

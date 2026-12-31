@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"zss.local/zai/internal/manager/provider"
+	"zss.local/zai/internal/providers/executable"
 )
 
 type Adapter struct {
@@ -53,12 +54,27 @@ func (Adapter) Launch(ctx context.Context, home string, args []string, terminal 
 	return run(ctx, home, args, terminal, "")
 }
 
-func command(ctx context.Context, args ...string) (*exec.Cmd, error) {
-	path, err := exec.LookPath("codex")
+// LookupCLI returns the actual Codex executable, including for model cache
+// invalidation when the npm package changes behind a launcher.
+func LookupCLI() (string, error) {
+	path, _, err := resolveCLI()
+	return path, err
+}
+
+func resolveCLI() (string, string, error) {
+	tool, err := executable.Lookup(executable.Codex)
 	if err != nil {
-		return nil, errors.New("could not find a usable codex executable on PATH")
+		return "", "", errors.New("cannot find Codex, check Settings > Providers")
 	}
-	return exec.CommandContext(ctx, path, args...), nil
+	return tool.Path, tool.Runtime, nil
+}
+
+func command(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	path, node, err := resolveCLI()
+	if err != nil {
+		return nil, err
+	}
+	return (executable.Tool{Path: path, Runtime: node}).Command(ctx, args...), nil
 }
 
 // Codex requires an explicit CODEX_HOME to exist. A relay-only import can

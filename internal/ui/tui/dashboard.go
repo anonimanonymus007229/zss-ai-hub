@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"zss.local/zai/internal/manager"
+	"zss.local/zai/internal/providers/executable"
 	"zss.local/zai/internal/relay"
 )
 
@@ -17,6 +18,7 @@ func Run(ctx context.Context, m *manager.Manager, terminal manager.Terminal) err
 }
 
 type dashboard struct {
+	providerPaths map[string]executable.Tool
 	serviceInfo
 	agyPreview                manager.SwitchPreview
 	agyNext, modelsRequest    string
@@ -119,6 +121,8 @@ func (d *dashboard) action(key byte) operation {
 		return d.proxyKey(key)
 	case d.panel.kind == panelRename && key != 27:
 		return d.renameKey(key)
+	case d.panel.kind == panelProviderPath:
+		return d.providerPathKey(key)
 	case d.panel.kind == panelInterval:
 		return d.intervalKey(key)
 	case d.panel.kind == panelConfirm:
@@ -409,6 +413,10 @@ func (d *dashboard) activate(id, name string, next bool) operation {
 // and the dashboard can safely return to the shell.
 func (d *dashboard) complete(result string) bool {
 	d.busy = false
+	if d.panel.kind == panelProviderPath && d.panel.action != 0 {
+		d.finishProviderPath(result)
+		return false
+	}
 	if d.editor != nil && d.editor.preset != nil {
 		d.editor.preset.finishPreview(result)
 		return false

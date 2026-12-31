@@ -16,6 +16,7 @@ type Profile struct {
 	QueuePosition          int                  `json:"queue_position,omitempty"`
 	WeeklyStartDue         bool                 `json:"weekly_start_due,omitempty"`
 	QuotaFamily            string               `json:"quota_family,omitempty"`
+	QuotaOffsetSeconds     int64                `json:"quota_offset_seconds,omitempty"`
 	FamilyHolds            map[string]time.Time `json:"family_holds,omitempty"`
 	RefreshIntervalSeconds int64                `json:"refresh_interval_seconds"`
 	CooldownUntil          *time.Time           `json:"cooldown_until,omitempty"`

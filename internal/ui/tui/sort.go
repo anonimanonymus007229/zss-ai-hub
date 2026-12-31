@@ -51,7 +51,7 @@ func (d *dashboard) ensureVisibleSort() {
 	}
 }
 
-// Keep priority profiles first. Within each group, missing or cached
+// Keep priority profiles first. Within each group, missing or hidden
 // readings stay last and ties use ascending name order in both directions.
 func (d *dashboard) compare(a, b manager.Profile, now time.Time) int {
 	if a.Priority != b.Priority {
@@ -69,7 +69,7 @@ func (d *dashboard) compare(a, b manager.Profile, now time.Time) int {
 	case "health":
 		value = strings.Compare(status(a, now), status(b, now))
 	case "short", "weekly":
-		return compareOptional(a, b, quotaLeft(a, column), quotaLeft(b, column), !d.reverse)
+		return compareOptional(a, b, quotaLeft(a, column, now), quotaLeft(b, column, now), !d.reverse)
 	case "checked", "5h reset", "week reset":
 		left, right := sortTime(a, column, now), sortTime(b, column, now)
 		if left.IsZero() != right.IsZero() {
@@ -83,7 +83,7 @@ func (d *dashboard) compare(a, b manager.Profile, now time.Time) int {
 			value = -value // Age increases as the timestamp gets older.
 		}
 	case "refills":
-		return compareOptional(a, b, refills(a), refills(b), !d.reverse)
+		return compareOptional(a, b, refills(a, now), refills(b, now), !d.reverse)
 	case "plan":
 		return compareOptional(a, b, plan(a), plan(b), d.reverse)
 	}
@@ -117,7 +117,7 @@ func sortTime(p manager.Profile, column string, now time.Time) time.Time {
 		if p.Live != nil && !p.Live.CheckedAt.After(now) {
 			return p.Live.CheckedAt
 		}
-	} else if !cachedQuota(p) {
+	} else if showQuotaValues(p, now) {
 		kind := "short"
 		if column == "week reset" {
 			kind = "weekly"
@@ -129,15 +129,15 @@ func sortTime(p manager.Profile, column string, now time.Time) time.Time {
 	return time.Time{}
 }
 
-func quotaLeft(p manager.Profile, windowName string) *float64 {
-	if cachedQuota(p) {
+func quotaLeft(p manager.Profile, windowName string, now time.Time) *float64 {
+	if !showQuotaValues(p, now) {
 		return nil
 	}
 	return window(p, windowName).RemainingPercent
 }
 
-func refills(p manager.Profile) *int {
-	if p.Quota == nil || cachedQuota(p) {
+func refills(p manager.Profile, now time.Time) *int {
+	if p.Quota == nil || !showQuotaValues(p, now) {
 		return nil
 	}
 	return p.Quota.ResetCredits

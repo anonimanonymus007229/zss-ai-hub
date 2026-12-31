@@ -10,12 +10,16 @@ import (
 )
 
 type menuItem struct {
+	value                         string
+	choose                        func()
 	kind, title, shortcut, reason string
 	icon                          *widget.Icon
 	click                         widget.Clickable
 }
 
 type accountMenu struct {
+	tab          int
+	parent       func()
 	items        []*menuItem
 	selection    string
 	target       profileRef
@@ -160,9 +164,30 @@ func (ui *nativeUI) profileShortcut(gtx layout.Context) bool {
 func (ui *nativeUI) menuInput(gtx layout.Context, m *accountMenu) {
 	_, outside := contextPress(gtx, &ui.accounts.outside)
 	if outside || m.target.id != "" && (m.target != ui.selected || ui.selectedAccount() == nil) ||
-		ui.accounts.outside.Clicked(gtx) || pressed(gtx, key.NameEscape, 0) || pressed(gtx, key.NameF2, 0) {
+		ui.accounts.outside.Clicked(gtx) {
 		ui.accounts.menu = nil
 		return
+	}
+	if pressed(gtx, key.NameEscape, 0) {
+		ui.accounts.menu = nil
+		if m.parent != nil {
+			m.parent()
+		}
+		return
+	}
+	if m.anchor == nil {
+		if pressed(gtx, key.NameLeftArrow, 0) {
+			if m.parent != nil {
+				m.parent()
+			} else {
+				ui.openTab((m.tab + len(dashboardTabs) - 1) % len(dashboardTabs))
+			}
+			return
+		}
+		if pressed(gtx, key.NameRightArrow, 0) {
+			ui.openTab((m.tab + 1) % len(dashboardTabs))
+			return
+		}
 	}
 	dir := 0
 	if pressed(gtx, key.NameDownArrow, 0) || pressed(gtx, key.NameTab, 0) {
@@ -179,7 +204,7 @@ func (ui *nativeUI) menuInput(gtx layout.Context, m *accountMenu) {
 			continue
 		}
 		if item.click.Clicked(gtx) {
-			ui.openAccount(item.kind)
+			ui.chooseItem(item)
 			return
 		}
 		if item.click.Hovered() {
@@ -191,7 +216,7 @@ func (ui *nativeUI) menuInput(gtx layout.Context, m *accountMenu) {
 	}
 	m.hover = hover
 	if dir != 0 {
-		for {
+		for range m.items {
 			m.index = (m.index + dir + len(m.items)) % len(m.items)
 			if m.items[m.index].reason == "" {
 				break
@@ -204,7 +229,7 @@ func (ui *nativeUI) menuInput(gtx layout.Context, m *accountMenu) {
 			continue
 		}
 		if i == m.index && enter || accountShortcut(gtx, item.shortcut) {
-			ui.openAccount(item.kind)
+			ui.chooseItem(item)
 			return
 		}
 	}

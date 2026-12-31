@@ -77,6 +77,7 @@ function summary() {
   const el = $("#summary");
   const focus = document.activeElement.dataset;
   el.innerHTML =
+    (data.clock_warning ? `<div class="wait">${esc(data.clock_warning)}</div>` : "") +
     providerStatus("codex", data.policy, data.last_switch) +
     providerStatus("antigravity", data.agy_policy, data.agy_last_switch);
   if (focus.jump || focus.problem) {

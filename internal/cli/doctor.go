@@ -14,6 +14,7 @@ import (
 
 	"zss.local/zai/internal/diagnostics"
 	"zss.local/zai/internal/monitor"
+	"zss.local/zai/internal/providers/antigravity/worker"
 	"zss.local/zai/internal/providers/codex"
 )
 
@@ -57,7 +58,7 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 
 	version, err := (codex.Adapter{}).Version(ctx)
 	if err != nil {
-		report.add("codex", "error", "cannot verify the Codex version, check the executable on PATH")
+		report.add("codex", "error", "cannot verify Codex. Check the executable in Providers.")
 	} else {
 		report.add("codex", "ok", "Codex "+version)
 	}
@@ -115,8 +116,8 @@ func doctorCommand(ctx context.Context, args []string, out io.Writer) error {
 // Codex remains a required first-milestone dependency and is checked above by
 // its isolated version probe. AGY is optional, so its absence is a warning.
 func (report *doctorReport) checkProviderDependencies() {
-	if _, err := exec.LookPath(agyExecutableName()); err != nil {
-		report.add("agy", "warning", "AGY CLI not found on PATH; Antigravity features are unavailable")
+	if _, err := worker.NativeExecutable(); err != nil {
+		report.add("agy", "warning", "AGY CLI unavailable. Choose it in Providers to use Antigravity.")
 		return
 	}
 	report.add("agy", "ok", "AGY CLI available")
@@ -141,13 +142,6 @@ func (report *doctorReport) checkDesktopDependency() {
 		return
 	}
 	report.add("desktop", "ok", "native desktop binary available")
-}
-
-func agyExecutableName() string {
-	if runtime.GOOS == "windows" {
-		return "agy.exe"
-	}
-	return "agy"
 }
 
 func findDesktopExecutable() string {

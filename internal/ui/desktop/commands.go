@@ -40,15 +40,21 @@ var (
 )
 
 func startupNotice(ctx context.Context, run func(context.Context, []string) ([]byte, error)) string {
+	notice, _ := startupSettings(ctx, run)
+	return notice
+}
+
+func startupSettings(ctx context.Context, run func(context.Context, []string) ([]byte, error)) (string, providerPaths) {
 	var setup struct {
-		Initialized bool   `json:"initialized"`
-		ShellNotice string `json:"shell_notice"`
+		Initialized bool          `json:"initialized"`
+		ShellNotice string        `json:"shell_notice"`
+		Paths       providerPaths `json:"provider_paths"`
 	}
 	result, err := run(ctx, []string{"init"})
 	if err != nil || json.Unmarshal(result, &setup) != nil || !setup.Initialized {
-		return "Could not verify startup settings. Run zai doctor to check the installation."
+		return "Could not verify startup settings. Run zai doctor to check the installation.", nil
 	}
-	return setup.ShellNotice
+	return setup.ShellNotice, setup.Paths
 }
 
 // No raw argument arrays, home paths, credentials or command strings may be

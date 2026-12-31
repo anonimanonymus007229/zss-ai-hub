@@ -14,9 +14,10 @@ func (p Profile) weeklyDepletedUntil(now time.Time) time.Time {
 	}
 	for _, window := range p.Quota.Windows {
 		if window.Pool == p.PrimaryFamily() && window.Window == "weekly" &&
-			window.RemainingPercent != nil && *window.RemainingPercent == 0 &&
-			window.ResetAt != nil && window.ResetAt.After(now) && window.ResetAt.After(until) {
-			until = *window.ResetAt
+			window.RemainingPercent != nil && *window.RemainingPercent == 0 && window.ResetAt != nil {
+			if reset := p.localReset(*window.ResetAt); reset.After(now) && reset.After(until) {
+				until = reset
+			}
 		}
 	}
 	return until
@@ -37,8 +38,9 @@ func (r record) scheduledCheckAt(now time.Time) time.Time {
 	if r.Live == nil {
 		return time.Time{}
 	}
-	// Check again after a clock rollback without bypassing Retry-After.
-	if r.Live.CheckedAt.After(now) {
+	// A ready status without its quota snapshot still needs an initial
+	// check. Treat a clock rollback the same way and respect Retry-After.
+	if r.Live.CheckedAt.After(now) || r.Live.Health == "ready" && r.Quota == nil {
 		if retry := r.Live.RetryAt; retry != nil && retry.After(now) {
 			return *retry
 		}
@@ -77,7 +79,8 @@ func (m *Manager) dueProfile(ctx context.Context, tx *sql.Tx, now time.Time) (re
 		AND (p.cooldown_until IS NULL OR julianday(p.cooldown_until)<=julianday(?))
 		AND (l.next_check_at IS NULL OR julianday(l.next_check_at)<=julianday(?)
 			OR julianday(l.checked_at)>julianday(?)
-			OR (l.health='ready' AND julianday(l.checked_at)<=julianday(hint.value)))
+			OR (l.health='ready' AND (julianday(l.checked_at)<=julianday(hint.value)
+				OR NOT EXISTS (SELECT 1 FROM quota_snapshots q WHERE q.profile_id=p.id))))
 		AND (j.expires_at IS NULL OR julianday(j.expires_at)<=julianday(?))
 	)`, m.provider.ID(), now, now, now, now).Scan(&pending)
 	if err != nil {

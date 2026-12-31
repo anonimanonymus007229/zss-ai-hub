@@ -63,7 +63,7 @@ func (route familyRoute) eligible(r record, now time.Time) (SelectionQuota, bool
 		return SelectionQuota{}, false
 	}
 	quota, known := route.adapter.FamilyQuota(q, route.family)
-	if !known || quota.Exhausted || quota.ValidUntil != nil && !quota.ValidUntil.After(now) {
+	if !known || quota.Exhausted || quota.ValidUntil != nil && !quota.ValidUntil.After(r.QuotaNow(now)) {
 		return SelectionQuota{}, false
 	}
 	threshold := route.policy.Threshold

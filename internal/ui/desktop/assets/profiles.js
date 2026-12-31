@@ -18,8 +18,10 @@ const columns = [
 ];
 const rank = (p) => (p.active ? 0 : p.next ? 1 : p.eligible ? 2 : p.enabled ? 3 : 4);
 const pool = (p) => p.quota_family || (p.provider === "antigravity" ? "gemini" : "codex");
+const showQuotaValues = (p) => !p.cached || p.deferred_quota;
+const refillCount = (p) => showQuotaValues(p) ? p.quota?.reset_credits : null;
 function reading(p, window) {
-  if (!p.cached) return p.quota?.windows?.find((w) => w.pool === pool(p) && w.window === window);
+  if (showQuotaValues(p)) return p.quota?.windows?.find((w) => w.pool === pool(p) && w.window === window);
 }
 function valueFor(p) {
   switch (order) {
@@ -33,7 +35,7 @@ function valueFor(p) {
     case "checked":
       return p.enabled ? Date.parse(p.live?.checked_at) || null : null;
     case "credits":
-      return p.cached ? null : p.quota?.reset_credits;
+      return refillCount(p);
     case "plan":
       return p.quota?.plan || null;
     default:
@@ -68,8 +70,8 @@ function meter(w, type) {
     <progress max="100" value="${n}" aria-label="${type === "short" ? "5 hours" : esc(title(type))} remaining"></progress>
     <b>${value}<small>%</small></b></span>`;
 }
-function countdown(w) {
-  const ms = Date.parse(w?.reset_at) - Date.now();
+function countdown(w, now = Date.now()) {
+  const ms = Date.parse(w?.reset_at) - now;
   if (!Number.isFinite(ms)) return '<span class="unknown">—</span>';
   const text = ms <= 0 ? "Due" : duration(ms).replace(/([hm])/g, "<small>$1</small>");
   return `<span title="${esc(date(w.reset_at))}">${text}</span>`;
@@ -81,7 +83,8 @@ function profileRow(p) {
     b = reading(p, "weekly");
   const plan = p.quota?.plan ? esc(title(p.quota.plan)) : "—";
   const checked = p.enabled ? p.live?.checked_at : null;
-  const quota = p.cached
+  const quotaNow = Date.now() + (p.quota_offset_seconds || 0) * 1000;
+  const quota = !showQuotaValues(p)
     ? '<td class="cached" colspan="2">Cached</td>'
     : `<td class="short-left">${meter(a, "short")}</td><td class="weekly-left">${meter(b, "weekly")}</td>`;
   return `<tr data-row="${id}" class="${p.enabled ? "" : "disabled"}" aria-selected="${selected === p.id}">
@@ -92,8 +95,8 @@ function profileRow(p) {
     <td>${status(p)}</td>
     ${quota}
     <td class="checked" title="${esc(date(checked))}">${age(checked).replace(/(\d)([dhm])/g, "$1<small>$2</small>")}</td>
-    <td class="reset"><div class="times" title="5h / Weekly reset">${countdown(a)}<i></i>${countdown(b)}</div></td>
-    <td class="credits">${p.cached ? "—" : esc(p.quota?.reset_credits ?? "—")}</td>
+    <td class="reset"><div class="times" title="5h / Weekly reset">${countdown(a, quotaNow)}<i></i>${countdown(b, quotaNow)}</div></td>
+    <td class="credits">${esc(refillCount(p) ?? "—")}</td>
     <td class="plan" title="${plan}">${plan}</td>
     <td><button class="square" data-action="manage" aria-label="Manage ${name}" title="Manage profile">${icon("more")}</button></td>
   </tr>`;

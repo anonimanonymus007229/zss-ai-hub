@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"golang.org/x/sys/unix"
 	"zss.local/zai/internal/manager"
+	"zss.local/zai/internal/providers/antigravity/worker"
 	"zss.local/zai/internal/providers/codex"
 )
 
@@ -32,7 +32,7 @@ type agyShellStatus struct {
 }
 
 func setupAGYShellOnStart(ctx context.Context, m *manager.Manager) string {
-	if _, err := exec.LookPath("agy"); err != nil {
+	if _, err := worker.NativeExecutable(); err != nil {
 		return ""
 	}
 	name := defaultShell()
@@ -63,7 +63,7 @@ func agyShellCommand(ctx context.Context, command string, args []string, termina
 		return errors.New("usage: zai enable|disable|status agy-shell [--json]")
 	}
 	if command == "enable" {
-		if path, err := exec.LookPath("agy"); err != nil || path == "" {
+		if path, err := worker.NativeExecutable(); err != nil || path == "" {
 			return errors.New("cannot find the native agy command on PATH")
 		}
 	}

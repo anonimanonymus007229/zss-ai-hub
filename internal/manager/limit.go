@@ -15,11 +15,11 @@ func (p Profile) CurrentLimit(now time.Time) LimitReason {
 		return live.LimitReason
 	case LimitShort, LimitWeekly, "":
 		if p.Quota != nil && p.Quota.ObservedAt.After(live.CheckedAt) && !p.Quota.ObservedAt.After(now) {
-			reason, _ := exhaustedWindow(p.PrimaryFamily(), p.Quota.Windows, now)
+			reason, _ := exhaustedWindow(p.PrimaryFamily(), p.Quota.Windows, p.QuotaNow(now))
 			return reason
 		}
 		if live.LimitResetAt != nil {
-			if !live.LimitResetAt.After(now) {
+			if !live.LimitResetAt.After(p.QuotaNow(now)) {
 				return ""
 			}
 		} else if !live.NextCheckAt.After(now) {

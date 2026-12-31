@@ -18,13 +18,16 @@ import (
 // regular accounts command keeps its original manager roles and schema.
 type dashboardAccount struct {
 	manager.Profile
-	Label    string `json:"label"`
-	Cached   bool   `json:"cached"`
-	Eligible bool   `json:"eligible"`
-	Next     bool   `json:"next"`
+	Label         string `json:"label"`
+	Cached        bool   `json:"cached"`
+	DeferredQuota bool   `json:"deferred_quota,omitempty"`
+	Eligible      bool   `json:"eligible"`
+	Next          bool   `json:"next"`
 }
 
 type dashboardResult struct {
+	Features          manager.Features      `json:"features"`
+	ClockWarning      string                `json:"clock_warning,omitempty"`
 	AutoStart         bool                  `json:"auto_start"`
 	Accounts          []dashboardAccount    `json:"accounts"`
 	Policy            manager.SwitchPolicy  `json:"policy"`
@@ -66,7 +69,12 @@ func dashboardJSON(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	features, err := m.Features(ctx)
+	if err != nil {
+		return err
+	}
 	result := dashboardResult{
+		Features:        features,
 		AutoStart:       snapshot.AutoStart,
 		Accounts:        make([]dashboardAccount, 0, len(snapshot.Profiles)+len(agySnapshot.Profiles)),
 		AGYPolicy:       agySnapshot.Preview.Policy,
@@ -107,15 +115,19 @@ func dashboardJSON(ctx context.Context, out io.Writer) error {
 
 // Resolve the next standby and dashboard roles within each provider's own pool.
 func (r *dashboardResult) appendProfiles(snapshot manager.DashboardSnapshot, now time.Time) {
+	if r.ClockWarning == "" {
+		r.ClockWarning = ui.QuotaClockWarning(snapshot.Profiles)
+	}
 	for _, p := range snapshot.Profiles {
 		role := ui.DashboardRole(p, snapshot.EligibleIDs[p.ID])
 		p.Role = role.String()
 		r.Accounts = append(r.Accounts, dashboardAccount{
-			Profile:  p,
-			Label:    ui.HealthLabel(p, now),
-			Cached:   ui.CachedQuota(p),
-			Eligible: role == ui.RoleStandby,
-			Next:     role == ui.RoleStandby && p.ID == snapshot.CandidateID,
+			Profile:       p,
+			Label:         ui.HealthLabel(p, now),
+			Cached:        ui.CachedQuota(p),
+			DeferredQuota: ui.DeferredQuota(p, now),
+			Eligible:      role == ui.RoleStandby,
+			Next:          role == ui.RoleStandby && p.ID == snapshot.CandidateID,
 		})
 	}
 }

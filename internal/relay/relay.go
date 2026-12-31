@@ -39,7 +39,7 @@ type Provider interface {
 	RelayInput(raw []byte, compact bool, headers http.Header) (clean []byte, command string, local bool, err error)
 	RelayReply(text string) []byte
 	RelayRequest(context.Context, provider.RelayCredential, string, []byte, http.Header) (*http.Request, error)
-	InspectRelayLimit(http.Header, []byte) manager.RelayLimitEvidence
+	InspectRelayLimitAt(http.Header, []byte, time.Time) manager.RelayLimitEvidence
 	RelayStream(io.Writer, io.Reader) (string, error)
 }
 

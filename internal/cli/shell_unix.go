@@ -38,7 +38,7 @@ func setupShellOnStart(ctx context.Context, m *manager.Manager) string {
 	var result shellStatus
 	missingCodex := false
 	err := m.ConfigureShell(ctx, name, true, true, func() error {
-		_, lookupErr := exec.LookPath("codex")
+		_, lookupErr := codex.LookupCLI()
 		missingCodex = lookupErr != nil
 		var err error
 		result, err = configureShellFiles(ctx, name, "enable", true)

@@ -61,8 +61,17 @@ func (a Adapter) ClassifyRelayLimit(headers http.Header, body []byte) provider.R
 
 // InspectRelayLimit classifies a bounded rejection. With a nil body it
 // extracts only the measurements needed to diagnose a retry response.
-func (Adapter) InspectRelayLimit(headers http.Header, body []byte) provider.RelayLimitEvidence {
-	now := time.Now().UTC()
+func (a Adapter) InspectRelayLimit(headers http.Header, body []byte) provider.RelayLimitEvidence {
+	return a.InspectRelayLimitAt(headers, body, time.Now().UTC())
+}
+
+// InspectRelayLimitAt uses the grant's calibrated time as a fallback.
+// A rejection cannot change the clock used by other requests.
+func (Adapter) InspectRelayLimitAt(headers http.Header, body []byte, fallback time.Time) provider.RelayLimitEvidence {
+	now := usageServerTime(headers)
+	if now.IsZero() {
+		now = fallback
+	}
 	primary, primaryFull := relayQuotaHeader(headers, "X-Codex-Primary", now)
 	secondary, secondaryFull := relayQuotaHeader(headers, "X-Codex-Secondary", now)
 	result := provider.RelayLimitEvidence{Kind: provider.RelayLimitAmbiguous, Primary: primary, Secondary: secondary}

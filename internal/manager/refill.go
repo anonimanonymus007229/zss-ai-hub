@@ -135,7 +135,7 @@ func (job *usageJob) refillClearsLimit(adapter provider.QuotaSelector, result Us
 		return false
 	}
 	quota := adapter.SelectionQuota(result)
-	if quota.Exhausted || quota.ValidUntil != nil && !quota.ValidUntil.After(now) {
+	if quota.Exhausted || quota.ValidUntil != nil && !quota.ValidUntil.After(job.record.QuotaNow(now)) {
 		return false
 	}
 	return result.Allowed != nil && *result.Allowed || quota.Remaining != nil && *quota.Remaining > 0

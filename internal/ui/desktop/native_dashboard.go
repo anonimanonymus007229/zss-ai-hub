@@ -45,6 +45,8 @@ func (ui *nativeUI) readProxyManager() (nativeProxySnapshot, error) {
 }
 
 type nativeUI struct {
+	display displayOptions
+	nav     navigation
 	nativeStyle
 	ctx                  context.Context
 	run                  func(context.Context, []string) ([]byte, error)
@@ -64,6 +66,7 @@ type nativeUI struct {
 	list                 widget.List
 	refresh, next, check widget.Clickable
 	proxyOpen            widget.Clickable
+	paths                providerPaths
 	accounts             accountControls
 	proxy                *nativeProxyManager
 	signIn               func(context.Context, []string) ([]byte, error)
@@ -72,6 +75,8 @@ type nativeUI struct {
 type profileRef struct{ provider, id string }
 
 type dashboardUpdate struct {
+	show                 func()
+	paths                providerPaths
 	data                 nativeWindowSnapshot
 	proxy                *nativeProxySnapshot
 	err                  error
@@ -84,12 +89,32 @@ type dashboardUpdate struct {
 func (ui *nativeUI) initialize() {
 	ui.busy = "Loading profiles…"
 	go func() {
-		notice := startupNotice(ui.ctx, ui.run)
+		notice, paths := startupSettings(ui.ctx, ui.run)
 		data, err := ui.readDashboard()
 		if err != nil {
 			err = errors.New("Could not load the profile list. Check the ZAI installation and refresh.")
 		}
-		ui.sendUpdate(dashboardUpdate{data: data, err: err, startup: notice})
+		if err == nil && data.AutoStart && data.SwitchSupported && !data.RelayProxy && !data.RelayTemporary &&
+			(data.RelayStatus == "stopped" || data.MonitorStatus == "stopped") {
+			args := (action{Action: "start", Service: "relay", AutoStart: &data.AutoStart}).arguments()
+			if _, startErr := ui.run(ui.ctx, args); startErr != nil {
+				err = errors.New("Automatic startup did not complete. Check Services.")
+			}
+			if fresh, readErr := ui.readDashboard(); readErr == nil {
+				data = fresh
+			}
+		}
+		if paths != nil && paths["codex"].Path == "" {
+			notice = "Codex CLI unavailable. Open Settings → Providers to choose its executable."
+		} else if paths != nil && paths["antigravity"].Path == "" && notice == "" {
+			for _, p := range data.Accounts {
+				if p.Provider == "antigravity" && p.Enabled {
+					notice = "AGY CLI unavailable. Open Settings → Providers to choose it when installed."
+					break
+				}
+			}
+		}
+		ui.sendUpdate(dashboardUpdate{data: data, err: err, startup: notice, paths: paths})
 	}()
 }
 
@@ -173,6 +198,9 @@ func (ui *nativeUI) applyUpdate(update dashboardUpdate) {
 	ui.stale = false
 	ui.nextPoll = time.Time{}
 	ui.startup = update.startup
+	if update.paths != nil {
+		ui.paths = update.paths
+	}
 	if update.err != nil {
 		ui.err = update.err.Error()
 	}
@@ -180,6 +208,9 @@ func (ui *nativeUI) applyUpdate(update dashboardUpdate) {
 		ui.finishAccount(update)
 	}
 	ui.applySnapshot(update)
+	if update.show != nil {
+		update.show()
+	}
 }
 
 func (ui *nativeUI) applySnapshot(update dashboardUpdate) {
@@ -283,6 +314,10 @@ func (ui *nativeUI) frame(gtx layout.Context) {
 	default:
 	}
 	ui.pollCached(gtx)
+	header := gtx
+	if ui.accounts.dialog != nil {
+		header = gtx.Disabled()
+	}
 	if ui.accounts.dialog != nil || ui.accounts.menu != nil {
 		defer ui.accountOverlay(gtx)
 		gtx = gtx.Disabled()
@@ -299,7 +334,10 @@ func (ui *nativeUI) frame(gtx layout.Context) {
 		content = ui.proxyScreen
 	}
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(ui.header),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			header.Constraints = gtx.Constraints
+			return ui.topBar(header)
+		}),
 		layout.Flexed(1, padded(18, 14, content)),
 	)
 }
@@ -314,6 +352,9 @@ func (ui *nativeUI) dashboard(gtx layout.Context) layout.Dimensions {
 	}
 	if ui.data.MonitorError != "" {
 		children = append(children, layout.Rigid(ui.label(ui.data.MonitorError, 13, ui.orange)))
+	}
+	if ui.data.ClockWarning != "" {
+		children = append(children, layout.Rigid(ui.label(ui.data.ClockWarning, 13, ui.orange)))
 	}
 	if ui.accounts.weekly != "" && gtx.Now.Before(ui.accounts.noticeUntil) {
 		gtx.Execute(op.InvalidateCmd{At: ui.accounts.noticeUntil})
@@ -346,7 +387,7 @@ func (ui *nativeUI) header(gtx layout.Context) layout.Dimensions {
 	}
 	return ui.strip(gtx, ui.surface, ui.line, padded(18, 10, func(gtx layout.Context) layout.Dimensions {
 		traffic := ""
-		if ui.data.RelayStatus == "running" && gtx.Constraints.Max.X >= gtx.Dp(900) {
+		if ui.data.RelayStatus == "running" && (ui.nav.compact || gtx.Constraints.Max.X >= gtx.Dp(1320)) {
 			traffic = fmt.Sprintf("%d clients   %d requests", ui.data.RelayClients, ui.data.RelayRequests)
 		}
 		if ui.stale {

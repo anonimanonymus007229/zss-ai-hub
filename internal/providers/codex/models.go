@@ -19,11 +19,11 @@ import (
 // ModelCacheKey changes with the Codex executable and local settings used
 // for discovery. The manager combines it with the current login.
 func (Adapter) ModelCacheKey(home string) string {
-	cmd, err := command(context.Background())
+	cli, err := LookupCLI()
 	if err != nil {
 		return ""
 	}
-	path, err := filepath.EvalSymlinks(cmd.Path)
+	path, err := filepath.EvalSymlinks(cli)
 	if err != nil {
 		return ""
 	}

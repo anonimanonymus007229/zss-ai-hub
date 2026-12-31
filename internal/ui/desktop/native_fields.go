@@ -34,7 +34,7 @@ func (ui *nativeUI) iconButton(click *widget.Clickable, icon *widget.Icon, label
 func (ui *nativeUI) formTitle(gtx layout.Context) layout.Dimensions {
 	d := ui.accounts.dialog
 	var items []layout.FlexChild
-	if d.adding() && d.provider != "" && ui.busy == "" {
+	if d.choosesProvider() && d.provider != "" && ui.busy == "" {
 		items = append(items, layout.Rigid(ui.iconButton(&d.back, ui.icons.back, "Choose another provider")))
 	}
 	items = append(items, layout.Flexed(1, ui.strong(d.title(), 20, ui.theme.Fg)))

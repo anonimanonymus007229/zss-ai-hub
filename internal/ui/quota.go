@@ -1,10 +1,32 @@
 package ui
 
 import (
+	"fmt"
 	"time"
 
 	"zss.local/zai/internal/manager"
 )
+
+// Show a single actionable notice for a large UTC discrepancy. A time-zone
+// or daylight saving change does not affect the UTC offset measurement.
+func QuotaClockWarning(profiles []manager.Profile) string {
+	for _, p := range profiles {
+		if !p.Enabled {
+			continue
+		}
+		diff := time.Duration(p.QuotaOffsetSeconds) * time.Second
+		if diff.Abs() < 2*time.Minute {
+			continue
+		}
+		direction := "slow"
+		if diff < 0 {
+			direction = "fast"
+		}
+		minutes := int(diff.Abs().Round(time.Minute) / time.Minute)
+		return fmt.Sprintf("Clock %dh%02dm %s. Resets use provider time.", minutes/60, minutes%60, direction)
+	}
+	return ""
+}
 
 // QuotaLabel is for display only. A partially used five-hour window can
 // still be eligible for selection. Only a weekly zero means depleted.
@@ -41,7 +63,7 @@ func QuotaLabel(p manager.Profile, now time.Time) string {
 		if w.Pool != p.PrimaryFamily() || w.RemainingPercent == nil {
 			continue
 		}
-		if w.ResetAt != nil && !w.ResetAt.After(now) {
+		if w.ResetAt != nil && !w.ResetAt.After(p.QuotaNow(now)) {
 			continue
 		}
 		left := *w.RemainingPercent

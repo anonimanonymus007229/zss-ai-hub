@@ -27,6 +27,7 @@ const (
 	panelProxies
 	panelLaunchHelp
 	panelModels
+	panelProviderPath
 )
 
 const startWeekly byte = 0xe2
@@ -55,7 +56,7 @@ var titles = map[byte]string{
 	panelNotice:  "Selection changed",
 	panelHistory: "Switch history",
 	keyF6:        "Relay and monitor", panelServices: "Relay, Monitor and Codex Services",
-	menuManager: "Manager", menuDaemon: "Daemon and proxies", menuDisplay: "Display",
+	menuProviders: "Providers", menuManager: "Manager", menuDaemon: "Daemon and proxies", menuDisplay: "Display",
 
 	panelPaths: "Manager paths and credentials", panelProxies: "Proxy manager", panelLaunchHelp: "Relay launch options",
 }

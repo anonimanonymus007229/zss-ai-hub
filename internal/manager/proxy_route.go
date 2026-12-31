@@ -48,9 +48,12 @@ func (m *Manager) proxyRoute(ctx context.Context, q proxyRouteQuerier, profileID
 	if err != nil {
 		return proxy.Route{}, err
 	}
-	query := `SELECT id,url,ip,username,password,max_concurrent,revision FROM outbound_proxies
-		WHERE enabled=1 AND retry_at<=?`
-	args := []any{time.Now().UnixMilli()}
+	clock, err := readProxyClock(ctx, q, time.Now())
+	if err != nil {
+		return proxy.Route{}, err
+	}
+	query, args := clock.query(`SELECT id,url,ip,username,password,max_concurrent,revision FROM timed_proxies
+		WHERE enabled=1 AND remaining_ms=0`)
 	if mode == "dynamic" {
 		query += " AND pool='dynamic'"
 	} else {
@@ -130,10 +133,10 @@ func (m *Manager) proxyRouteCurrent(ctx context.Context, q rowQuerier, route pro
 	args := []any{route.ProfileID, m.provider.ID()}
 	filter := "a.profile_id IS NULL"
 	if route.Proxy != nil {
-		filter = `EXISTS(SELECT 1 FROM outbound_proxies AS proxy
-			WHERE proxy.id=? AND proxy.revision=? AND proxy.enabled=1 AND proxy.retry_at<=?
+		filter = `EXISTS(SELECT 1 FROM timed_proxies AS proxy
+			WHERE proxy.id=? AND proxy.revision=? AND proxy.enabled=1 AND proxy.remaining_ms=0
 			AND ((a.mode='dynamic' AND proxy.pool='dynamic') OR a.proxy_id=proxy.id))`
-		args = append(args, route.Proxy.ID, route.Proxy.Revision, time.Now().UnixMilli())
+		args = append(args, route.Proxy.ID, route.Proxy.Revision)
 	} else if route.DirectFallback {
 		allowed, err := m.proxyFallbackAllowed(ctx, q)
 		if err != nil || !allowed {
@@ -141,13 +144,15 @@ func (m *Manager) proxyRouteCurrent(ctx context.Context, q rowQuerier, route pro
 		}
 		filter = "a.mode IS NOT NULL AND a.mode <> 'direct'"
 	}
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+	query := `SELECT EXISTS(
 		SELECT 1 FROM profiles AS p LEFT JOIN profile_proxy_assignments AS a ON a.profile_id=p.id
-		WHERE p.id=? AND p.provider=? AND p.removed_at IS NULL AND `+filter+")", args...).Scan(&current)
+		WHERE p.id=? AND p.provider=? AND p.removed_at IS NULL AND ` + filter + ")"
+	if route.Proxy != nil {
+		query, args = proxyNow().query(query, args...)
+	}
+	err := q.QueryRowContext(ctx, query, args...).Scan(&current)
 	return current, err
 }
-
-const proxyFailureCooldown = 30 * time.Second
 
 // ReportProxyFailure accepts only a typed egress failure from the caller.
 // A stale request cannot quarantine the current route after a proxy edit.
@@ -155,8 +160,9 @@ func (m *Manager) ReportProxyFailure(ctx context.Context, route proxy.Route) err
 	if route.Proxy == nil {
 		return nil
 	}
-	retryAt := time.Now().Add(proxyFailureCooldown).UnixMilli()
-	_, err := m.db.ExecContext(ctx, `UPDATE outbound_proxies SET retry_at=max(retry_at,?) WHERE id=? AND revision=?`,
-		retryAt, route.Proxy.ID, route.Proxy.Revision)
+	_, err := m.setProxyCooldown(ctx, *route.Proxy, true)
+	if errors.Is(err, ErrProxyConflict) {
+		return nil // A request that finished after an edit no longer owns this endpoint.
+	}
 	return err
 }

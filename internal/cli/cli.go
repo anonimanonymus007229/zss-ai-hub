@@ -12,6 +12,7 @@ import (
 	"zss.local/zai/internal/diagnostics"
 	"zss.local/zai/internal/manager"
 	"zss.local/zai/internal/monitor"
+	"zss.local/zai/internal/providers/executable"
 	"zss.local/zai/internal/relay"
 	"zss.local/zai/internal/ui/tui"
 )
@@ -27,6 +28,9 @@ Usage: zai [command]
   dashboard                             Manage Codex and AGY profiles in a terminal
   doctor [--report] [--json]            Check provider, desktop, and storage dependencies
   providers [--json]                    List providers
+  providers --paths|--detect [--json]   Show saved paths or verify installed CLIs
+  providers codex|agy --path FILE|--auto [--json]
+      Verify a provider executable or return to automatic discovery.
   accounts [codex|agy] [--check | --removed] [--json]
       Show cached profiles, recheck local files, or list recoverable profiles.
   accounts --dashboard --json           Read the dashboard in one cached snapshot
@@ -272,12 +276,17 @@ func run(ctx context.Context, command string, args []string, terminal manager.Te
 			return err
 		}
 		defer m.Close()
+		paths, err := m.DetectProviders(ctx)
+		if err != nil {
+			return err
+		}
 		notice := setupShellOnStart(ctx, m)
 		if asJSON {
 			return json.NewEncoder(terminal.Out).Encode(struct {
-				Initialized bool   `json:"initialized"`
-				ShellNotice string `json:"shell_notice,omitempty"`
-			}{true, notice})
+				Initialized   bool                       `json:"initialized"`
+				ShellNotice   string                     `json:"shell_notice,omitempty"`
+				ProviderPaths map[string]executable.Tool `json:"provider_paths"`
+			}{true, notice, paths})
 		}
 		_, err = fmt.Fprintln(terminal.Out, "ZAI catalog initialized.")
 		if err == nil && notice != "" {
@@ -313,14 +322,21 @@ func run(ctx context.Context, command string, args []string, terminal manager.Te
 		if !features.Dashboard {
 			return errors.New("enable the dashboard with zai enable features dashboard")
 		}
+		paths, err := m.DetectProviders(ctx)
+		if err != nil {
+			return err
+		}
 		notice := setupShellOnStart(ctx, m)
+		if paths[executable.Codex].Path == "" {
+			notice = "Codex missing. Set its path in F5 > Providers."
+		}
 		return tui.RunWithNotice(ctx, m, terminal, notice)
 	case "doctor":
 		return doctorCommand(ctx, args, terminal.Out)
 	case "providers":
 		args, jsonOutput := splitJSON(args)
 		if len(args) != 0 {
-			return errors.New("usage: zai providers [--json]")
+			return providerPathsCommand(ctx, args, terminal.Out, jsonOutput)
 		}
 		return listProviders(terminal.Out, jsonOutput)
 	case monitor.ChildCommand, "start", "stop", "status":

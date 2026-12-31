@@ -50,7 +50,11 @@ type pickerItem struct {
 // pickImportPath returns a filesystem path only. The CLI validates and reads
 // the selected login. Cancelling the dialog leaves the form untouched.
 func pickImportPath(owner uintptr, folder bool) (string, error) {
-	return withImportDialog(folder, func(dialog *fileOpenDialog) (string, error) {
+	return windowsPick(owner, folder, false)
+}
+func pickProviderPath(owner uintptr, _ bool) (string, error) { return windowsPick(owner, false, true) }
+func windowsPick(owner uintptr, folder, tool bool) (string, error) {
+	return withPickerDialog(folder, tool, func(dialog *fileOpenDialog) (string, error) {
 		hr, _, _ := syscall.SyscallN(dialog.vt.show, uintptr(unsafe.Pointer(dialog)), owner)
 		if uint32(hr) == pickerCancelled {
 			return "", nil
@@ -75,6 +79,10 @@ func pickImportPath(owner uintptr, folder bool) (string, error) {
 }
 
 func withImportDialog(folder bool, use func(*fileOpenDialog) (string, error)) (string, error) {
+	return withPickerDialog(folder, false, use)
+}
+
+func withPickerDialog(folder, tool bool, use func(*fileOpenDialog) (string, error)) (string, error) {
 	// The shell dialog must be created, used and released in the same STA.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -90,13 +98,13 @@ func withImportDialog(folder bool, use func(*fileOpenDialog) (string, error)) (s
 		return "", errors.New("could not create the Windows file picker")
 	}
 	defer syscall.SyscallN(dialog.vt.release, uintptr(unsafe.Pointer(dialog)))
-	if err := dialog.configure(folder); err != nil {
+	if err := dialog.configure(folder, tool); err != nil {
 		return "", err
 	}
 	return use(dialog)
 }
 
-func (d *fileOpenDialog) configure(folder bool) error {
+func (d *fileOpenDialog) configure(folder, tool bool) error {
 	var options uint32
 	hr, _, _ := syscall.SyscallN(d.vt.getOptions, uintptr(unsafe.Pointer(d)), uintptr(unsafe.Pointer(&options)))
 	if int32(hr) < 0 {
@@ -111,11 +119,15 @@ func (d *fileOpenDialog) configure(folder bool) error {
 		options |= fosFileMustExist
 		// SetFileTypes takes an array of COMDLG_FILTERSPEC pairs.
 		var filter struct{ name, spec *uint16 }
-		filter.name, _ = windows.UTF16PtrFromString("JSON files")
-		filter.spec, _ = windows.UTF16PtrFromString("*.json")
+		label, pattern := "JSON files", "*.json"
+		if tool {
+			title, label, pattern = "Select the codex or agy executable", "Executables", "*.exe"
+		}
+		filter.name, _ = windows.UTF16PtrFromString(label)
+		filter.spec, _ = windows.UTF16PtrFromString(pattern)
 		hr, _, _ = syscall.SyscallN(d.vt.setFileTypes, uintptr(unsafe.Pointer(d)), 1, uintptr(unsafe.Pointer(&filter)))
 		if int32(hr) < 0 {
-			return errors.New("could not set the JSON file filter")
+			return errors.New("could not set the file filter")
 		}
 	}
 	hr, _, _ = syscall.SyscallN(d.vt.setOptions, uintptr(unsafe.Pointer(d)), uintptr(options))

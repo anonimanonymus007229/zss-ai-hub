@@ -32,8 +32,9 @@ func (m *Manager) relayStandbyDue(r record, policy SwitchPolicy, now time.Time) 
 		return true
 	}
 	live, q := r.Live, r.Quota
+	quotaNow := r.QuotaNow(now)
 	if live == nil || q == nil || !live.CheckedAt.Equal(q.ObservedAt) ||
-		!q.Selection.Exhausted || q.Selection.ValidUntil == nil || q.Selection.ValidUntil.After(now) ||
+		!q.Selection.Exhausted || q.Selection.ValidUntil == nil || q.Selection.ValidUntil.After(quotaNow) ||
 		live.RetryAt != nil && live.RetryAt.After(now) {
 		return false
 	}
@@ -49,7 +50,7 @@ func (m *Manager) relayStandbyDue(r record, policy SwitchPolicy, now time.Time) 
 	// expired snapshot's overall allowance.
 	var remaining UsageResult
 	for _, w := range q.Windows {
-		if w.ResetAt == nil || w.ResetAt.After(now) {
+		if w.ResetAt == nil || w.ResetAt.After(quotaNow) {
 			remaining.Windows = append(remaining.Windows, w)
 		}
 	}

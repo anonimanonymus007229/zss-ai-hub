@@ -95,6 +95,7 @@ func (ui *nativeUI) columns(gtx layout.Context, p *nativeAccount) layout.Dimensi
 	}
 	compact := gtx.Constraints.Max.X < gtx.Dp(900)
 	short, weekly := p.readings()
+	hideQuota := !p.showQuotaValues()
 	cell := func(weight float32, title string, d layout.Direction, w layout.Widget) layout.FlexChild {
 		if header {
 			w = ui.strong(title, 12, ui.muted)
@@ -154,13 +155,14 @@ func (ui *nativeUI) columns(gtx layout.Context, p *nativeAccount) layout.Dimensi
 	columns = append(columns,
 		cell(.84, "Role", layout.Center, role),
 		cell(1.21, "Health", layout.W, row(7, ui.dot(tone), ui.label(health, 13, tone))),
-		cell(1.2, "5h left", layout.Center, ui.meter(short, ui.green, p.Cached)),
-		cell(1.2, "Weekly left", layout.Center, ui.meter(weekly, ui.blue, p.Cached)),
+		cell(1.2, "5h left", layout.Center, ui.meter(short, ui.green, hideQuota)),
+		cell(1.2, "Weekly left", layout.Center, ui.meter(weekly, ui.blue, hideQuota)),
 	)
 	if !compact {
 		columns = append(columns, cell(.78, "Checked", layout.Center, ui.label(p.checked(gtx.Now), 13, ui.muted)))
 	}
-	columns = append(columns, cell(1.85, "5h / weekly reset", layout.Center, ui.resets(gtx.Now, short, weekly)))
+	quotaNow := gtx.Now.Add(time.Duration(p.QuotaOffsetSeconds) * time.Second)
+	columns = append(columns, cell(1.85, "5h / weekly reset", layout.Center, ui.resets(quotaNow, short, weekly)))
 	if gtx.Constraints.Max.X >= gtx.Dp(1050) {
 		columns = append(columns, cell(.68, "Refills", layout.Center, ui.label(refills(p), 13, ui.theme.Fg)))
 	}
@@ -244,7 +246,7 @@ func (ui *nativeUI) resets(now time.Time, short, weekly nativeWindow) layout.Wid
 }
 
 func refills(p *nativeAccount) string {
-	if !p.Cached && p.Quota != nil && p.Quota.ResetCredits != nil {
+	if p.showQuotaValues() && p.Quota != nil && p.Quota.ResetCredits != nil {
 		return fmt.Sprint(*p.Quota.ResetCredits)
 	}
 	return "—"

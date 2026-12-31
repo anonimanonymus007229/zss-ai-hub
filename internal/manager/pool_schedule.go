@@ -8,7 +8,7 @@ import (
 
 // A named pool can reset or become too old for selection before the
 // ordinary provider windows expire. Keep earlier provider deadlines.
-func (p SwitchPolicy) poolDeadline(next, observed time.Time, windows []QuotaWindow) time.Time {
+func (p SwitchPolicy) poolDeadline(profile Profile, next, observed time.Time, windows []QuotaWindow) time.Time {
 	if p.QuotaPaused || p.Pools == "" {
 		return next
 	}
@@ -20,7 +20,7 @@ func (p SwitchPolicy) poolDeadline(next, observed time.Time, windows []QuotaWind
 			if w.Pool != name || w.ResetAt == nil {
 				continue
 			}
-			reset := *w.ResetAt
+			reset := profile.localReset(*w.ResetAt)
 			if !reset.After(observed) {
 				// Avoid a tight retry loop on an already expired reading.
 				reset = observed.Add(time.Minute)
@@ -45,7 +45,7 @@ func (m *Manager) reschedulePools(tx *sql.Tx, policy SwitchPolicy) error {
 		if r.Live == nil || r.Live.Health != "ready" || r.Quota == nil {
 			continue
 		}
-		next := policy.poolDeadline(r.Live.NextCheckAt, r.Quota.ObservedAt, r.Quota.Windows)
+		next := policy.poolDeadline(r.Profile, r.Live.NextCheckAt, r.Quota.ObservedAt, r.Quota.Windows)
 		if retry := r.Live.RetryAt; retry != nil && retry.After(next) {
 			next = *retry
 		}

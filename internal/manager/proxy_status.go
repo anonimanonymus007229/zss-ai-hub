@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"zss.local/zai/internal/proxy"
 )
@@ -43,20 +42,14 @@ func (m *Manager) CheckProxy(ctx context.Context, name string) (ProxyEndpoint, e
 		return endpoint, nil
 	}
 	probeErr := proxy.Probe(ctx, config)
-	now := time.Now().UTC()
-	retryAt := int64(0)
-	if probeErr != nil {
-		retryAt = now.Add(proxyFailureCooldown).UnixMilli()
-	}
-	if _, err := m.db.ExecContext(ctx, `UPDATE outbound_proxies SET retry_at=?
-		WHERE id=? AND revision=?`, retryAt, config.ID, config.Revision); err != nil {
+	retry, err := m.setProxyCooldown(ctx, config, probeErr != nil)
+	if err != nil {
 		return endpoint, err
 	}
 	if probeErr != nil {
 		endpoint.Available = false
 		endpoint.Status = "cooldown"
-		t := time.UnixMilli(retryAt).UTC()
-		endpoint.RetryAt = &t
+		endpoint.RetryAt = retry
 		return endpoint, probeErr
 	}
 	endpoint.Available = true

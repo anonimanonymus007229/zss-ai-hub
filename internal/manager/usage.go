@@ -165,12 +165,13 @@ func (m *Manager) refresh(ctx context.Context, name, id string, options usageOpt
 		case routeErr != nil:
 			result.Health = "proxy_error"
 		case job.raw != nil:
+			checkCtx := provider.WithQuotaOffset(ctx, job.record.quotaOffset())
 			if route.Proxy != nil {
-				result, err = m.routedUsage(ctx, job.raw, route)
+				result, err = m.routedUsage(checkCtx, job.raw, route)
 			} else if homeBased {
-				result, err = native.CheckHomeUsage(ctx, job.record.home, job.raw)
+				result, err = native.CheckHomeUsage(checkCtx, job.record.home, job.raw)
 			} else {
-				result, err = check(ctx, job.raw)
+				result, err = check(checkCtx, job.raw)
 			}
 			if ctx.Err() != nil {
 				return Profile{}, true, ctx.Err()
@@ -245,6 +246,10 @@ func (m *Manager) finishUsage(ctx context.Context, adapter provider.QuotaSelecto
 		result = UsageResult{Health: "credentials_rotated"}
 	}
 	now := time.Now().UTC()
+	if err := job.record.observeQuotaClock(tx, result, now); err != nil {
+		return false, err
+	}
+	r.QuotaOffsetSeconds = job.record.QuotaOffsetSeconds
 	// A future-dated observation already present at admission can be
 	// replaced after a clock rollback. A concurrent failure still wins.
 	if r.Live != nil && r.Live.CheckedAt.After(job.started) &&

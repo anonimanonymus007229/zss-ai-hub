@@ -54,6 +54,7 @@ func (a Adapter) usageWithFallback(ctx context.Context, raw []byte, transport ht
 		return direct, nil
 	}
 	if fallback := a.appServerUsage(ctx, raw); fallback.Health == "ready" {
+		fallback.ServerTime, fallback.ReceivedAt = direct.ServerTime, direct.ReceivedAt
 		if direct.HTTPStatus == http.StatusOK && direct.Health == "unsupported" {
 			retainReview(&fallback, direct)
 			if fallback.ResetCredits == nil {
@@ -113,15 +114,21 @@ func (a Adapter) checkUsageAt(ctx context.Context, raw []byte, transport http.Ro
 	}
 	defer resp.Body.Close()
 
+	received := time.Now()
+	offset := provider.QuotaOffset(ctx)
+	observed := received.UTC().Add(offset)
 	result := provider.UsageResult{HTTPStatus: resp.StatusCode}
 	if resp.StatusCode != http.StatusOK {
 		result.Health = usageHealth(resp.StatusCode)
-		result.RetryAt = usageRetryAt(resp.Header.Get("Retry-After"), time.Now())
+		if retry := usageRetryAt(resp.Header.Get("Retry-After"), observed); retry != nil {
+			// The scheduler consumes local deadlines, even for an HTTP date.
+			result.RetryAt = utcTime(retry.Add(-offset))
+		}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// A rejected check can explain the limit but cannot refresh balances.
 			body, err := io.ReadAll(io.LimitReader(resp.Body, maxUsageBody+1))
 			if err == nil && len(body) <= maxUsageBody {
-				limit := a.InspectRelayLimit(resp.Header, body)
+				limit := a.InspectRelayLimitAt(resp.Header, body, observed)
 				result.LimitReason, result.LimitResetAt = limit.Reason, limit.ResetAt
 			}
 		}
@@ -136,9 +143,33 @@ func (a Adapter) checkUsageAt(ctx context.Context, raw []byte, transport http.Ro
 		result.Health = "invalid_response"
 		return result, nil
 	}
-	result = parseUsage(body, time.Now().UTC(), access, auth.Tokens.Refresh, auth.Tokens.ID)
+	server := usageServerTime(resp.Header)
+	if !server.IsZero() {
+		observed = server
+	}
+	result = parseUsage(body, observed, access, auth.Tokens.Refresh, auth.Tokens.ID)
+	if !server.IsZero() {
+		result.ServerTime, result.ReceivedAt = server, received
+	}
 	result.HTTPStatus = resp.StatusCode
 	return result, nil
+}
+
+// Only the response from the fixed HTTPS usage endpoint can establish a
+// quota clock. An ambiguous or cached Date cannot establish current UTC.
+func usageServerTime(headers http.Header) time.Time {
+	dates := headers.Values("Date")
+	if len(dates) != 1 || len(headers.Values("Age")) > 1 {
+		return time.Time{}
+	}
+	if age := headers.Get("Age"); age != "" && age != "0" {
+		return time.Time{}
+	}
+	t, err := http.ParseTime(dates[0])
+	if err != nil || t.Unix() <= 0 {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 func usageHealth(status int) string {

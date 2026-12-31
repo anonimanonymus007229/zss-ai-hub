@@ -13,10 +13,12 @@ import (
 	"zss.local/zai/internal/manager"
 	"zss.local/zai/internal/monitor"
 	"zss.local/zai/internal/providers/codex"
+	"zss.local/zai/internal/providers/executable"
 	"zss.local/zai/internal/relay"
 )
 
 type catalog struct {
+	providerPaths            map[string]executable.Tool
 	agyPreview               manager.SwitchPreview
 	agyNext                  string
 	snapshot                 manager.DashboardSnapshot
@@ -66,6 +68,7 @@ func (d *dashboard) loop(ctx context.Context, m *manager.Manager, in, out *os.Fi
 			if !nextRead.IsZero() {
 				d.agyPreview, d.agyNext = c.agyPreview, c.agyNext
 				d.load(c.snapshot)
+				d.providerPaths = c.providerPaths
 				d.setMonitor(c.monitor)
 				d.relay = c.relay
 				d.features, d.workingHome = c.features, c.home
@@ -98,6 +101,7 @@ func (d *dashboard) loop(ctx context.Context, m *manager.Manager, in, out *os.Fi
 						c.snapshot.EligibleIDs[id] = true
 					}
 				}
+				c.providerPaths, _ = m.ProviderPaths(ctx)
 				if features, err := m.Features(ctx); err == nil {
 					c.features = &features
 				}
@@ -181,6 +185,9 @@ func (d *dashboard) loop(ctx context.Context, m *manager.Manager, in, out *os.Fi
 				span := keys.pastes[pasteIndex]
 				pasteIndex++
 				accept, receive := d.acceptsProxyPaste(), d.proxyPaste
+				if d.panel.kind == panelProviderPath {
+					accept, receive = true, d.providerPathPaste
+				}
 				if d.login != nil && d.login.step == addImportPath {
 					accept, receive = true, d.login.importPathPaste
 				}

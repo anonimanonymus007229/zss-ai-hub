@@ -67,7 +67,7 @@ const profileQuery = `
 		(SELECT json_group_object(f.family,f.until_at) FROM family_holds f WHERE f.profile_id=p.id),
 	COALESCE(hint.value,''), COALESCE(probe.value,''), COALESCE(lim.value,''),
 	COALESCE(countdown.value,''),
-	COALESCE(worker_family.value,'')
+	COALESCE(worker_family.value,''), COALESCE(quota_clock.value,'')
 	FROM profiles p JOIN credential_observations o ON p.id = o.profile_id
 	LEFT JOIN active_profiles a ON a.provider=p.provider AND a.profile_id=p.id
 	LEFT JOIN live_checks l ON p.id=l.profile_id
@@ -80,6 +80,7 @@ const profileQuery = `
 	LEFT JOIN settings countdown ON countdown.key=p.provider||'.weekly_countdown.'||p.id
 	LEFT JOIN settings lim ON l.http_status=429 AND lim.key=p.provider||'.limit.'||p.id
 	LEFT JOIN settings worker_family ON worker_family.key=p.provider||'.worker_family'
+	LEFT JOIN settings quota_clock ON quota_clock.key=p.provider||'.quota_clock'
 	WHERE p.provider = ?`
 
 func scanRecord(adapter Provider, row interface{ Scan(...any) error }) (record, error) {
@@ -93,16 +94,17 @@ func scanRecord(adapter Provider, row interface{ Scan(...any) error }) (record, 
 	var failures int
 	var workHome, workCredential sql.NullString
 	var storedDigest []byte
-	var holds, hint, probe, limit, countdown, family string
+	var holds, hint, probe, limit, countdown, family, clock string
 	err := row.Scan(&r.ID, &r.Provider, &r.Name, &r.Enabled, &r.home, &r.credential, &r.Priority,
 		&r.Status, &r.CheckedAt, &r.AuthMode, &r.digest, &r.identity,
 		&r.LastTokenRefresh, &r.ExpiresAt, &r.RemovedAt, &r.CooldownUntil, &r.Active,
 		&health, &status, &checked, &next, &retry, &failures, &snapshot, &r.busyUntil, &relayHealth, &relayStatus, &relayTime,
-		&workHome, &workCredential, &storedDigest, &r.RefreshIntervalSeconds, &holds, &hint, &probe, &limit, &countdown, &family)
+		&workHome, &workCredential, &storedDigest, &r.RefreshIntervalSeconds, &holds, &hint, &probe, &limit, &countdown, &family, &clock)
 	if err != nil {
 		return record{}, err
 	}
 	r.setFamilies(adapter)
+	r.QuotaOffsetSeconds = savedQuotaOffset(clock)
 	if hint != "" {
 		r.weeklyHint, _ = time.Parse(time.RFC3339Nano, hint)
 	}
@@ -123,7 +125,7 @@ func scanRecord(adapter Provider, row interface{ Scan(...any) error }) (record, 
 		r.Live = &LiveCheck{Health: health.String, HTTPStatus: int(status.Int64), CheckedAt: checked.Time, NextCheckAt: next.Time, RetryAt: retry, ConsecutiveFailures: failures}
 		var detail limitObservation
 		if limit != "" && json.Unmarshal([]byte(limit), &detail) == nil {
-			r.Live.applyLimit(detail)
+			r.Live.applyLimit(detail, r.QuotaNow(r.Live.CheckedAt))
 		}
 	}
 	if snapshot.Valid && json.Unmarshal([]byte(snapshot.String), &r.Quota) != nil {

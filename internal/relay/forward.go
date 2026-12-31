@@ -172,7 +172,7 @@ func (s *worker) forward(w http.ResponseWriter, r *http.Request, session *comman
 		// A second 429 has its own terminal decision on this same trace.
 		if retryingQuota && response.StatusCode != http.StatusTooManyRequests {
 			details := attempt.details(response.StatusCode)
-			details.RelayLimitEvidence = s.provider.InspectRelayLimit(response.Header, nil)
+			details.RelayLimitEvidence = s.provider.InspectRelayLimitAt(response.Header, nil, time.Now().UTC().Add(grant.QuotaOffset))
 			trace.Record("retry_response", "received", details)
 		}
 		if response.StatusCode >= 200 && response.StatusCode < 300 {
@@ -245,12 +245,12 @@ func (s *worker) deliver(w http.ResponseWriter, r *http.Request, response *http.
 	if health != "" {
 		if health == manager.RelayQuotaExhausted {
 			details := attempt.details(response.StatusCode)
-			details.RelayLimitEvidence = s.provider.InspectRelayLimit(response.Header, nil)
+			details.RelayLimitEvidence = s.provider.InspectRelayLimitAt(response.Header, nil, time.Now().UTC().Add(upstream.grant.QuotaOffset))
 			attempt.trace.Record("stream_quota_error", "stream_started", details)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.backend.ReportRelayStreamFailure(ctx, binding, health, attempt.started, retryTime(response.Header.Get("Retry-After")))
+		_ = s.backend.ReportRelayStreamFailure(ctx, binding, health, attempt.started, retryTime(response.Header.Get("Retry-After"), upstream.grant.QuotaOffset))
 	}
 	if err != nil {
 		if health == "" && !client.failed && r.Context().Err() == nil && upstream.session.attached.Err() == nil {
