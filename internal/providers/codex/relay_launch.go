@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -55,17 +54,14 @@ func (a Adapter) launchRelay(ctx context.Context, home, address, certFile, token
 	if err != nil || host != "127.0.0.1" || strings.Trim(port, "0123456789") != "" || port == "" || len(token) < 32 {
 		return errRelayRoute
 	}
-	if !filepath.IsAbs(home) {
-		return errRelayRoute
-	}
-	if _, err := a.OpenCredentialStore(home); err != nil {
-		return err
-	}
 	// A private provider at CLI scope leaves normal settings and session
 	// history in place. No manager profile credentials enter this command.
 	options := append([]string{"--no-daemon"}, relayProviderArgs(address)...)
-	cmd, err := command(ctx, append(options, args...)...)
+	cmd, err := interactiveCommand(ctx, home, append(options, args...)...)
 	if err != nil {
+		return err
+	}
+	if _, err := a.OpenCredentialStore(home); err != nil {
 		return err
 	}
 	for _, entry := range profileEnvironment(home) {

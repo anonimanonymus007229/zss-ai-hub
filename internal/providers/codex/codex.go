@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"zss.local/zai/internal/manager/provider"
@@ -60,8 +61,27 @@ func command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	return exec.CommandContext(ctx, path, args...), nil
 }
 
-func run(ctx context.Context, home string, args []string, terminal provider.Terminal, proxyURL string) error {
+// Codex requires an explicit CODEX_HOME to exist. A relay-only import can
+// precede the first native login, so create just the directory at launch.
+func interactiveCommand(ctx context.Context, home string, args ...string) (*exec.Cmd, error) {
+	if !filepath.IsAbs(home) {
+		return nil, errors.New("CODEX_HOME must be an absolute path")
+	}
 	cmd, err := command(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, fmt.Errorf("cannot prepare CODEX_HOME: %w", err)
+	}
+	return cmd, nil
+}
+
+func run(ctx context.Context, home string, args []string, terminal provider.Terminal, proxyURL string) error {
+	cmd, err := interactiveCommand(ctx, home, args...)
 	if err != nil {
 		return err
 	}
