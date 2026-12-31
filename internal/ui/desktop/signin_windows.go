@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -38,8 +39,9 @@ func signInCommand(ctx context.Context, executable string, args []string) ([]byt
 	cmd := exec.CommandContext(ctx, executable, append(args, "--json")...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 	cmd.Env = append(cmd.Environ(), "ZAI_DESKTOP_SIGNIN=1")
-	var stdout output
+	var stdout, stderr output
 	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	control, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, errors.New("could not create sign-in console")
@@ -73,6 +75,9 @@ func signInCommand(ctx context.Context, executable string, args []string) ([]byt
 		return nil, ctx.Err()
 	}
 	if waitErr != nil || !json.Valid(stdout.data.Bytes()) {
+		if msg := stderr.data.String(); strings.Contains(msg, "profile ") && strings.Contains(msg, "already exists") {
+			return nil, errProfileExists
+		}
 		return nil, errors.New("sign-in did not complete")
 	}
 	return stdout.data.Bytes(), nil

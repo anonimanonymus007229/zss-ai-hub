@@ -78,6 +78,7 @@ type dashboardUpdate struct {
 	weekly, startup      string
 	priorityNotice       string
 	focus                profileRef
+	autoCheck            profileRef
 	accountAction, saved bool
 }
 
@@ -180,6 +181,18 @@ func (ui *nativeUI) applyUpdate(update dashboardUpdate) {
 		ui.finishAccount(update)
 	}
 	ui.applySnapshot(update)
+	if update.autoCheck.id != "" && ui.busy == "" && ui.accounts.dialog == nil && ui.ctx.Err() == nil {
+		enabled := true
+		for _, p := range ui.data.Accounts {
+			if p.ref() == update.autoCheck {
+				enabled = p.Enabled
+				break
+			}
+		}
+		if enabled {
+			ui.start(action{Action: "check", ID: update.autoCheck.id, Provider: update.autoCheck.provider})
+		}
+	}
 }
 
 func (ui *nativeUI) applySnapshot(update dashboardUpdate) {

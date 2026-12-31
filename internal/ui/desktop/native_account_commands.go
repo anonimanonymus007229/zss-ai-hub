@@ -116,6 +116,8 @@ func (a accountRequest) failure(err error) string {
 		return "Sign-in timed out. Start a new sign-in."
 	case a.interactive() && errors.Is(err, errNoSignInTerminal):
 		return "Could not open a sign-in terminal. Launch ZAI Desktop from a terminal and try again."
+	case a.interactive() && errors.Is(err, errProfileExists):
+		return "That profile name is already in use. Removed profiles still reserve their names — choose another name or restore it."
 	case a.kind == "relogin" && a.provider == "codex":
 		return "Use the original Codex account and check the assigned network route before retrying."
 	case a.kind == "relogin":
@@ -148,6 +150,7 @@ func (a accountRequest) failure(err error) string {
 }
 
 var errNoSignInTerminal = errors.New("sign-in terminal unavailable")
+var errProfileExists = errors.New("profile already exists")
 
 func weeklySummary(raw []byte) (string, error) {
 	var report struct {
@@ -246,6 +249,9 @@ func (ui *nativeUI) submitAccount(a accountRequest) {
 				}
 				if a.kind != "remove" {
 					update.focus = profileRef{a.provider, result.Account.ID}
+				}
+				if a.kind == "login" || a.kind == "relogin" || a.kind == "import" {
+					update.autoCheck = profileRef{a.provider, result.Account.ID}
 				}
 			}
 		}
