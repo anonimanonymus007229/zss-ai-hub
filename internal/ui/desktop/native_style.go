@@ -22,7 +22,7 @@ type nativeStyle struct {
 	theme                                  *material.Theme
 	surface, bar, line, rule, muted, track color.NRGBA
 	green, blue, orange, red               color.NRGBA
-	selectedFill, hover                    color.NRGBA
+	selectedFill, activeFill, nextFill, hover color.NRGBA
 	icons                                  struct {
 		refresh, usage, swap, cloud, arrow, people                                                *widget.Icon
 		add, folder, down, key, edit, activate, power, hold, restore, remove, back, done, forward *widget.Icon
@@ -39,7 +39,8 @@ func newNativeStyle() nativeStyle {
 		theme:   material.NewTheme(),
 		surface: rgb(0x181a1c), bar: rgb(0x212427), line: rgb(0x404449), rule: rgb(0x313438),
 		track: rgb(0x40464b), muted: rgb(0xadb5bf), green: rgb(0x80e79d), blue: rgb(0x9ab8ff),
-		orange: rgb(0xf2ba73), red: rgb(0xff9292), selectedFill: rgb(0x1e342a), hover: rgb(0x292d31),
+		orange: rgb(0xf2ba73), red: rgb(0xff9292),
+		selectedFill: rgb(0x24282d), activeFill: rgb(0x182b20), nextFill: rgb(0x182336), hover: rgb(0x292d31),
 	}
 	s.theme.Face = "Segoe UI, sans-serif"
 	s.theme.Palette = material.Palette{Bg: rgb(0x101113), Fg: rgb(0xf3f5f7), ContrastBg: s.green, ContrastFg: rgb(0x102318)}
