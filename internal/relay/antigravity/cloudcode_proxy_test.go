@@ -334,3 +334,67 @@ func TestCloudCodeProxyRejectsForeignHostAndUnknownPath(t *testing.T) {
 		t.Fatalf("expected 404 for unknown path, got %d", rec2.Code)
 	}
 }
+
+func TestReplaceJSONProjectPreservesExactBytes(t *testing.T) {
+	// Nested "project" inside request, HTML chars, key order, and 64-bit integer must stay untouched.
+	orig := `{"request":{"project":"nested-keep","id":9007199254740993,"text":"<USER_REQUEST>\na && b -> c\n</USER_REQUEST>"},"project":"old-proj","model":"gemini-helium-high"}`
+	got := string(replaceJSONProject([]byte(orig), "new-proj"))
+	want := `{"request":{"project":"nested-keep","id":9007199254740993,"text":"<USER_REQUEST>\na && b -> c\n</USER_REQUEST>"},"project":"new-proj","model":"gemini-helium-high"}`
+	if got != want {
+		t.Fatalf("replaceJSONProject mismatch:\n got: %s\nwant: %s", got, want)
+	}
+
+	// Unchanged project returns identical bytes without escaping or reordering.
+	same := replaceJSONProject([]byte(orig), "old-proj")
+	if string(same) != orig {
+		t.Fatalf("expected identical bytes when project matches:\n got: %s\nwant: %s", same, orig)
+	}
+}
+
+func TestCopyForwardAndResponseHeaders(t *testing.T) {
+	src := http.Header{}
+	src.Set("Authorization", "Bearer secret")
+	src.Set("Cookie", "sid=abc")
+	src.Set("Host", "127.0.0.1:1234")
+	src.Set("Accept-Encoding", "gzip")
+	src.Set("Connection", "keep-alive, X-Custom-Hop")
+	src.Set("X-Custom-Hop", "drop-me")
+	src.Set("X-Aicode-Account-Track", "consumer")
+	src.Set("X-Goog-Api-Client", "gl-go/1.25")
+	src.Set("User-Agent", "antigravity/cli/1.6.7")
+
+	dst := http.Header{}
+	copyForwardHeaders(dst, src)
+	for _, stripped := range []string{"Authorization", "Cookie", "Host", "Accept-Encoding", "Connection", "X-Custom-Hop"} {
+		if dst.Get(stripped) != "" {
+			t.Fatalf("expected request header %q stripped, got %q", stripped, dst.Get(stripped))
+		}
+	}
+	for k, want := range map[string]string{
+		"X-Aicode-Account-Track": "consumer",
+		"X-Goog-Api-Client":      "gl-go/1.25",
+		"User-Agent":             "antigravity/cli/1.6.7",
+	} {
+		if dst.Get(k) != want {
+			t.Fatalf("request header %q = %q, want %q", k, dst.Get(k), want)
+		}
+	}
+
+	rsrc := http.Header{}
+	rsrc.Set("Content-Type", "text/event-stream")
+	rsrc.Set("Retry-After", "12")
+	rsrc.Set("X-Request-Id", "req-1")
+	rsrc.Set("Content-Encoding", "gzip")
+	rsrc.Set("Content-Length", "999")
+	rsrc.Set("Connection", "close")
+	rdst := http.Header{}
+	copyResponseHeaders(rdst, rsrc)
+	if rdst.Get("Retry-After") != "12" || rdst.Get("Content-Type") != "text/event-stream" || rdst.Get("X-Request-Id") != "req-1" {
+		t.Fatalf("missing forwarded response headers: %v", rdst)
+	}
+	for _, stripped := range []string{"Content-Encoding", "Content-Length", "Connection"} {
+		if rdst.Get(stripped) != "" {
+			t.Fatalf("expected response header %q stripped, got %q", stripped, rdst.Get(stripped))
+		}
+	}
+}

@@ -487,11 +487,20 @@ func (p *CloudCodeProxy) projectFor(ctx context.Context, target manager.WorkerTa
 }
 
 func copyForwardHeaders(dst, src http.Header) {
-	// X-Aicode-Account-Track is the account track ("consumer" vs enterprise),
-	// not a per-user ID, and daily-cloudcode-pa requires it for TOS eligibility.
-	for _, name := range []string{"Content-Type", "Accept", "User-Agent", "X-Aicode-Account-Track"} {
-		if value := src.Get(name); value != "" {
-			dst.Set(name, value)
+	skip := hopByHopHeaders(src)
+	for name, values := range src {
+		lower := strings.ToLower(name)
+		if skip[lower] {
+			continue
+		}
+		switch lower {
+		// Never leak the frontend's own credentials, host, framing, or encoding
+		// (Go's Transport sets Accept-Encoding: gzip and decompresses automatically).
+		case "authorization", "cookie", "host", "content-length", "accept-encoding":
+			continue
+		}
+		for _, v := range values {
+			dst.Add(name, v)
 		}
 	}
 }
@@ -509,8 +518,6 @@ func (p *CloudCodeProxy) sendUpstream(r *http.Request, body []byte, token string
 	if r.Method == http.MethodPost {
 		req.ContentLength = int64(len(body))
 	}
-	// Forward only safe protocol headers; never leak the frontend's own
-	// Authorization, Cookie, or Host onto the active ZAI profile.
 	copyForwardHeaders(req.Header, r.Header)
 	req.Header.Set("Authorization", "Bearer "+token)
 	return p.client().Do(req)
@@ -567,10 +574,36 @@ func copyCloudCodeResponse(w http.ResponseWriter, resp *http.Response, stream bo
 	}
 }
 
+func hopByHopHeaders(h http.Header) map[string]bool {
+	skip := map[string]bool{
+		"connection":          true,
+		"keep-alive":          true,
+		"proxy-authenticate":  true,
+		"proxy-authorization": true,
+		"te":                  true,
+		"trailer":             true,
+		"transfer-encoding":   true,
+		"upgrade":             true,
+	}
+	for _, conn := range h.Values("Connection") {
+		for _, tok := range strings.Split(conn, ",") {
+			if name := strings.ToLower(strings.TrimSpace(tok)); name != "" {
+				skip[name] = true
+			}
+		}
+	}
+	return skip
+}
+
 func copyResponseHeaders(dst, src http.Header) {
-	for _, name := range []string{"Content-Type", "Cache-Control", "X-Request-Id"} {
-		if value := src.Get(name); value != "" {
-			dst.Set(name, value)
+	skip := hopByHopHeaders(src)
+	for name, values := range src {
+		lower := strings.ToLower(name)
+		if skip[lower] || lower == "content-length" || lower == "content-encoding" {
+			continue
+		}
+		for _, v := range values {
+			dst.Add(name, v)
 		}
 	}
 }
@@ -620,20 +653,153 @@ func hasJSONKey(data []byte, key string) bool {
 	return ok
 }
 
+// replaceJSONProject splices only the top-level "project" string value in
+// place so key order, whitespace, large integers, and unescaped characters
+// like <, >, and & remain byte-for-byte identical to the native agy request.
 func replaceJSONProject(data []byte, project string) []byte {
-	var doc map[string]any
-	if json.Unmarshal(data, &doc) != nil || doc == nil {
+	start, end, current, found := findTopLevelStringField(data, "project")
+	if !found || current == project {
 		return data
 	}
-	if _, ok := doc["project"]; !ok {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(project); err != nil {
 		return data
 	}
-	doc["project"] = project
-	updated, err := json.Marshal(doc)
-	if err != nil {
-		return data
+	quoted := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	out := make([]byte, 0, len(data)-(end-start)+len(quoted))
+	out = append(out, data[:start]...)
+	out = append(out, quoted...)
+	out = append(out, data[end:]...)
+	return out
+}
+
+// findTopLevelStringField returns the byte range [start, end) of the JSON
+// string literal value for a top-level object key, along with its decoded text.
+func findTopLevelStringField(data []byte, target string) (start, end int, value string, found bool) {
+	i, n := skipJSONWS(data, 0), len(data)
+	if i >= n || data[i] != '{' {
+		return 0, 0, "", false
 	}
-	return updated
+	i = skipJSONWS(data, i+1)
+	if i >= n || data[i] == '}' {
+		return 0, 0, "", false
+	}
+	for i < n {
+		keyStart := i
+		keyEnd, ok := scanJSONString(data, keyStart)
+		if !ok {
+			return 0, 0, "", false
+		}
+		var key string
+		if json.Unmarshal(data[keyStart:keyEnd], &key) != nil {
+			return 0, 0, "", false
+		}
+		i = skipJSONWS(data, keyEnd)
+		if i >= n || data[i] != ':' {
+			return 0, 0, "", false
+		}
+		valStart := skipJSONWS(data, i+1)
+		if valStart >= n {
+			return 0, 0, "", false
+		}
+		if key == target && data[valStart] == '"' {
+			valEnd, ok := scanJSONString(data, valStart)
+			if !ok {
+				return 0, 0, "", false
+			}
+			var decoded string
+			if json.Unmarshal(data[valStart:valEnd], &decoded) != nil {
+				return 0, 0, "", false
+			}
+			return valStart, valEnd, decoded, true
+		}
+		valEnd, ok := skipJSONValue(data, valStart)
+		if !ok {
+			return 0, 0, "", false
+		}
+		i = skipJSONWS(data, valEnd)
+		if i >= n {
+			return 0, 0, "", false
+		}
+		if data[i] == ',' {
+			i = skipJSONWS(data, i+1)
+			continue
+		}
+		return 0, 0, "", false
+	}
+	return 0, 0, "", false
+}
+
+func skipJSONWS(data []byte, i int) int {
+	for i < len(data) {
+		switch data[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func scanJSONString(data []byte, start int) (int, bool) {
+	if start >= len(data) || data[start] != '"' {
+		return 0, false
+	}
+	i := start + 1
+	for i < len(data) {
+		switch data[i] {
+		case '\\':
+			i += 2
+		case '"':
+			return i + 1, true
+		default:
+			i++
+		}
+	}
+	return 0, false
+}
+
+func skipJSONValue(data []byte, start int) (int, bool) {
+	i, n := skipJSONWS(data, start), len(data)
+	if i >= n {
+		return 0, false
+	}
+	switch data[i] {
+	case '"':
+		return scanJSONString(data, i)
+	case '{', '[':
+		depth := 1
+		i++
+		for i < n && depth > 0 {
+			switch data[i] {
+			case '"':
+				end, ok := scanJSONString(data, i)
+				if !ok {
+					return 0, false
+				}
+				i = end
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+			i++
+		}
+		return i, depth == 0
+	default:
+		for i < n {
+			switch data[i] {
+			case ',', '}', ']', ' ', '\t', '\r', '\n':
+				return i, i > start
+			}
+			i++
+		}
+		return i, i > start
+	}
 }
 
 // extractCloudCodePrompt returns the current user prompt text from a v1internal
