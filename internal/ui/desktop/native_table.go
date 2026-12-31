@@ -156,7 +156,7 @@ func (ui *nativeUI) columns(gtx layout.Context, p *nativeAccount) layout.Dimensi
 		}
 	}
 	tone := ui.healthTone(*p, health)
-	columns := []layout.FlexChild{cell(1.65, "Profile", layout.W, name)}
+	columns := []layout.FlexChild{cell(1.65, "Name", layout.W, name)}
 	if !compact {
 		columns = append(columns, cell(1.22, "Provider", layout.W, provider))
 	}

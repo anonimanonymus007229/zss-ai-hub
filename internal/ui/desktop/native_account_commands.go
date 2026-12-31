@@ -35,8 +35,9 @@ func (a accountRequest) arguments() []string {
 		return (action{Action: a.kind, Provider: a.provider}).arguments()
 	}
 	add := a.kind == "login" || a.kind == "import"
+	optionalAGYLogin := a.kind == "login" && a.provider == "antigravity"
 	if add {
-		if !validName.MatchString(a.name) || a.id != "" {
+		if a.id != "" || (a.name != "" || !optionalAGYLogin) && (!validName.MatchString(a.name) || strings.Contains(a.name, "..") || strings.HasSuffix(a.name, ".")) {
 			return nil
 		}
 	} else if !validID.MatchString(a.id) {
@@ -49,15 +50,19 @@ func (a accountRequest) arguments() []string {
 	var args []string
 	switch a.kind {
 	case "login", "relogin":
-		ref := a.name
-		if a.kind == "relogin" {
-			// Windows lacks Codex credential locking.
-			if !agy && !a.switchSupported {
-				return nil
+		if a.kind == "login" && agy && a.name == "" {
+			args = []string{a.kind, a.provider}
+		} else {
+			ref := a.name
+			if a.kind == "relogin" {
+				// Windows lacks Codex credential locking.
+				if !agy && !a.switchSupported {
+					return nil
+				}
+				ref = "@" + a.id
 			}
-			ref = "@" + a.id
+			args = []string{a.kind, a.provider, ref}
 		}
-		args = []string{a.kind, a.provider, ref}
 		switch {
 		case a.method == "browser":
 		case a.method == "device" && !agy:

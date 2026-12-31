@@ -16,7 +16,7 @@ import (
 // Run the installed CLI directly. Its private console handles provider
 // prompts, including device codes and pasted answers. Only JSON reaches Gio.
 func signInCommand(ctx context.Context, executable string, args []string) ([]byte, error) {
-	if len(args) < 3 || (args[0] != "login" && args[0] != "relogin") {
+	if len(args) < 2 || (args[0] != "login" && args[0] != "relogin") || (args[0] == "relogin" && len(args) < 3) {
 		return nil, errors.New("invalid sign-in command")
 	}
 	parent := ctx

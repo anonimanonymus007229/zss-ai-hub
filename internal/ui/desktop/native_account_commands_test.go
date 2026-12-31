@@ -236,3 +236,47 @@ func TestStartSyncAllNoEnabledAccounts(t *testing.T) {
 		t.Fatalf("expected empty busy state, got %q", ui.busy)
 	}
 }
+
+func TestOptionalAGYSignInName(t *testing.T) {
+	d := &profileDialog{kind: "login", provider: "antigravity", method: "browser"}
+	d.name.SetText("   ")
+	req, errMsg := d.request(nativeWindowSnapshot{})
+	if errMsg != "" {
+		t.Fatalf("expected empty name allowed for AGY sign-in, got error %q", errMsg)
+	}
+	if req.name != "" {
+		t.Fatalf("expected trimmed empty name, got %q", req.name)
+	}
+	args := req.arguments()
+	want := []string{"login", "antigravity"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("unexpected args: got %v, want %v", args, want)
+	}
+
+	d.method = "paste"
+	d.shared = true
+	req, errMsg = d.request(nativeWindowSnapshot{})
+	if errMsg != "" {
+		t.Fatalf("unexpected error: %q", errMsg)
+	}
+	wantPaste := []string{"login", "antigravity", "--no-browser", "--share-history"}
+	if !slices.Equal(req.arguments(), wantPaste) {
+		t.Fatalf("unexpected args: got %v, want %v", req.arguments(), wantPaste)
+	}
+
+	// Email addresses are accepted when typed manually.
+	d.name.SetText("alice.dev@gmail.com")
+	req, errMsg = d.request(nativeWindowSnapshot{})
+	if errMsg != "" {
+		t.Fatalf("expected email name allowed, got %q", errMsg)
+	}
+	if req.name != "alice.dev@gmail.com" {
+		t.Fatalf("unexpected name: %q", req.name)
+	}
+
+	// Codex sign-in still requires a profile name.
+	codexDialog := &profileDialog{kind: "login", provider: "codex", method: "browser"}
+	if _, errMsg := codexDialog.request(nativeWindowSnapshot{}); errMsg == "" {
+		t.Fatal("expected Codex sign-in without name to fail validation")
+	}
+}
