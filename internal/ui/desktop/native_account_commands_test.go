@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gioui.org/widget"
@@ -78,11 +79,12 @@ func TestApplyUpdateSkipsAutoCheckForDisabledProfile(t *testing.T) {
 	}
 }
 
-func TestStartSyncAllSyncsEnabledAccountsSequentially(t *testing.T) {
-	var calls [][]string
+func TestStartSyncAllSyncsEnabledAccountsConcurrently(t *testing.T) {
 	id1 := "7E5BI32MJJQKRQHW67TNNW75QG"
 	id2 := "7E5BI32MJJQKRQHW67TNNW75QH"
 	id3 := "7E5BI32MJJQKRQHW67TNNW75QI"
+	started := make(chan string, 2)
+	release := make(chan struct{})
 	ui := &nativeUI{
 		ctx:          context.Background(),
 		result:       make(chan dashboardUpdate, 1),
@@ -96,35 +98,30 @@ func TestStartSyncAllSyncsEnabledAccountsSequentially(t *testing.T) {
 			},
 		},
 		run: func(_ context.Context, args []string) ([]byte, error) {
-			calls = append(calls, args)
 			if args[0] == "accounts" {
 				return []byte(`{"accounts":[]}`), nil
 			}
+			started <- args[3]
+			<-release
 			return []byte(`{}`), nil
 		},
 	}
 
 	ui.startSyncAll()
-	if ui.busy != "Syncing usage (1/2)…" {
-		t.Fatalf("expected busy Syncing usage (1/2)…, got %q", ui.busy)
+	if ui.busy != "Syncing usage (0/2)…" {
+		t.Fatalf("expected busy Syncing usage (0/2)…, got %q", ui.busy)
 	}
+	// Both enabled checks must begin before either one completes.
+	got := []string{<-started, <-started}
+	slices.Sort(got)
+	want := []string{"@" + id1, "@" + id3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected concurrent targets: got %v, want %v", got, want)
+	}
+	close(release)
+
 	update := <-ui.result
 	ui.applyUpdate(update)
-
-	want := [][]string{
-		{"status", "antigravity", "--check", "@" + id1},
-		{"accounts", "--dashboard"},
-		{"status", "antigravity", "--check", "@" + id3},
-		{"accounts", "--dashboard"},
-	}
-	if len(calls) != len(want) {
-		t.Fatalf("unexpected call count: got %v, want %v", calls, want)
-	}
-	for i := range want {
-		if !slices.Equal(calls[i], want[i]) {
-			t.Fatalf("call %d: got %v, want %v", i, calls[i], want[i])
-		}
-	}
 	if ui.err != "" {
 		t.Fatalf("unexpected error: %q", ui.err)
 	}
@@ -136,6 +133,7 @@ func TestStartSyncAllSyncsEnabledAccountsSequentially(t *testing.T) {
 func TestStartSyncAllContinuesAfterFailure(t *testing.T) {
 	id1 := "7E5BI32MJJQKRQHW67TNNW75QG"
 	id2 := "7E5BI32MJJQKRQHW67TNNW75QH"
+	var mu sync.Mutex
 	var checked []string
 	ui := &nativeUI{
 		ctx:          context.Background(),
@@ -150,7 +148,9 @@ func TestStartSyncAllContinuesAfterFailure(t *testing.T) {
 		},
 		run: func(_ context.Context, args []string) ([]byte, error) {
 			if args[0] == "status" {
+				mu.Lock()
 				checked = append(checked, args[3])
+				mu.Unlock()
 				if args[3] == "@"+id1 {
 					return nil, errors.New("boom")
 				}
@@ -164,7 +164,10 @@ func TestStartSyncAllContinuesAfterFailure(t *testing.T) {
 	update := <-ui.result
 	ui.applyUpdate(update)
 
-	if !slices.Equal(checked, []string{"@" + id1, "@" + id2}) {
+	slices.Sort(checked)
+	want := []string{"@" + id1, "@" + id2}
+	slices.Sort(want)
+	if !slices.Equal(checked, want) {
 		t.Fatalf("expected both accounts checked, got %v", checked)
 	}
 	if ui.err != "Synced 1 of 2 profiles (1 failed)." {

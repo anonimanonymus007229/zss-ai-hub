@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/io/event"
@@ -173,11 +174,11 @@ func (ui *nativeUI) start(a action) {
 	}()
 }
 
-func syncBusyLabel(index, total int) string {
+func syncBusyLabel(done, total int) string {
 	if total <= 1 {
 		return "Syncing usage…"
 	}
-	return fmt.Sprintf("Syncing usage (%d/%d)…", index, total)
+	return fmt.Sprintf("Syncing usage (%d/%d)…", done, total)
 }
 
 func syncedNotice(count int) string {
@@ -232,46 +233,59 @@ func (ui *nativeUI) startSyncAll() {
 	ui.startup = ""
 	ui.accounts.notice = ""
 	ui.clearProgress()
-	ui.busy = syncBusyLabel(1, len(targets))
+	ui.busy = syncBusyLabel(0, len(targets))
 	go func() {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
 		var update dashboardUpdate
-		var failed int
-		var lastErr error
-		var readErr error
-		for i, ref := range targets {
-			if ui.ctx.Err() != nil {
-				break
-			}
-			args := (action{Action: "check", ID: ref.id, Provider: ref.provider}).arguments()
-			if args == nil {
-				failed++
-				lastErr = errors.New("unavailable")
-			} else if _, err := ui.run(ui.ctx, args); err != nil {
-				failed++
-				lastErr = err
-			}
-			if ui.ctx.Err() != nil {
-				break
-			}
-			var data nativeWindowSnapshot
-			data, readErr = ui.readDashboard()
-			if readErr == nil {
-				update.data = data
-			}
-			if i+1 < len(targets) {
-				ui.sendProgress(dashboardUpdate{data: update.data, busy: syncBusyLabel(i+2, len(targets))})
-			}
+		var done, failed int
+		var lastErr, readErr error
+		total := len(targets)
+		for _, ref := range targets {
+			wg.Add(1)
+			go func(ref profileRef) {
+				defer wg.Done()
+				if ui.ctx.Err() != nil {
+					return
+				}
+				var checkErr error
+				args := (action{Action: "check", ID: ref.id, Provider: ref.provider}).arguments()
+				if args == nil {
+					checkErr = errors.New("unavailable")
+				} else {
+					_, checkErr = ui.run(ui.ctx, args)
+				}
+				if ui.ctx.Err() != nil {
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				done++
+				if checkErr != nil {
+					failed++
+					lastErr = checkErr
+				}
+				data, err := ui.readDashboard()
+				readErr = err
+				if err == nil {
+					update.data = data
+				}
+				if done < total {
+					ui.sendProgress(dashboardUpdate{data: update.data, busy: syncBusyLabel(done, total)})
+				}
+			}(ref)
 		}
+		wg.Wait()
 		if ui.ctx.Err() == nil {
 			switch {
 			case readErr != nil:
 				update.err = errors.New("Could not read ZAI data. Check the ZAI installation and refresh.")
-			case failed == len(targets):
+			case failed == total:
 				update.err = errors.New((accountRequest{kind: "check"}).failure(lastErr))
 			case failed > 0:
-				update.err = fmt.Errorf("Synced %d of %d profiles (%d failed).", len(targets)-failed, len(targets), failed)
+				update.err = fmt.Errorf("Synced %d of %d profiles (%d failed).", total-failed, total, failed)
 			default:
-				update.notice = syncedNotice(len(targets))
+				update.notice = syncedNotice(total)
 			}
 		}
 		ui.clearProgress()
