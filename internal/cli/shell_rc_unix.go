@@ -45,6 +45,7 @@ type shellStatus struct {
 	Installed bool   `json:"installed"`
 	Changed   bool   `json:"changed"`
 	Conflict  string `json:"conflict,omitempty"`
+	AppPath   bool   `json:"app_path,omitempty"`
 }
 
 // Login Bash reads only the first available profile. Do not shadow an
@@ -80,30 +81,12 @@ func (f *shellFile) plan(command, launcher string, replacePython bool) (shellSta
 	if err != nil {
 		return shellStatus{}, err
 	}
+	existing, python, err := inspectCodexBlock(f.before, f.kind)
+	if err != nil {
+		return shellStatus{}, err
+	}
+	installed := existing != nil
 	block := []byte(shellBlock(f.kind, launcher))
-	if !bytes.Contains(f.before, block) {
-		// Keep an existing PATH-based wrapper if the app was opened from
-		// the desktop. The terminal may have a different PATH.
-		for _, candidate := range []string{"zai", quotedExecutable()} {
-			if candidate != "" && bytes.Contains(f.before, []byte(shellBlock(f.kind, candidate))) {
-				block = []byte(shellBlock(f.kind, candidate))
-				break
-			}
-		}
-	}
-	installed := bytes.Contains(f.before, block)
-	remaining := bytes.Replace(f.before, block, []byte("\n"), 1)
-	if bytes.Contains(remaining, []byte("# >>> zai ")) || bytes.Contains(remaining, []byte("# <<< zai ")) {
-		return shellStatus{}, errShellMarkers
-	}
-	python := !installed && f.kind == "bash" && bytes.Contains(f.before, []byte(pythonBashBlock))
-	if python {
-		remaining = bytes.Replace(f.before, []byte(pythonBashBlock), []byte("\n"), 1)
-	}
-	if bytes.Contains(remaining, []byte("codex-cli-manager bash >>>")) ||
-		bytes.Contains(remaining, []byte("codex-cli-manager bash <<<")) || shellConflict.Match(remaining) {
-		return shellStatus{}, errShellConflict
-	}
 	if python {
 		if command == "status" {
 			return shellStatus{Conflict: "codex-cli-manager"}, nil
@@ -124,54 +107,76 @@ func (f *shellFile) plan(command, launcher string, replacePython bool) (shellSta
 		}
 		f.after = append(bytes.Clone(f.before), block...)
 	default:
-		f.after = bytes.Replace(f.before, block, nil, 1)
+		f.after = bytes.Replace(f.before, existing, nil, 1)
 	}
 	return shellStatus{Installed: !installed, Changed: true}, nil
 }
 
+func configureShellFiles(ctx context.Context, name, command string, replacePython bool) (shellStatus, error) {
+	launcher, err := shellLauncher()
+	if err != nil {
+		return shellStatus{}, err
+	}
+	return configureShellBlocks(ctx, name, command != "status", func(f *shellFile) (shellStatus, error) {
+		status, err := f.plan(command, launcher, replacePython)
+		if cli := appCLI(); cli != "" && command == "status" {
+			path, pathErr := managedBlock(f.before, "path")
+			if err == nil {
+				err = pathErr
+			}
+			status.AppPath = path != nil && bytes.Equal(bytes.TrimPrefix(path, []byte("\n")), []byte(appPathBlock(cli)[1:]))
+		}
+		return status, err
+	})
+}
+
 // Never evaluate a user's startup scripts. Check every target before the
 // first write, and leave the operation retryable after an interrupted update.
-func configureShellFiles(ctx context.Context, name, command string, replacePython bool) (shellStatus, error) {
+func configureShellBlocks(ctx context.Context, name string, write bool, plan func(*shellFile) (shellStatus, error)) (shellStatus, error) {
 	var result shellStatus
+	err := withShellFiles(name, write, func(files []shellFile) error {
+		for i := range files {
+			status, err := plan(&files[i])
+			if err != nil {
+				return err
+			}
+			if i == 0 {
+				result = status
+			} else if status.Changed {
+				result.Changed = true
+			}
+		}
+		for _, file := range files {
+			if file.after != nil {
+				if err := writeShellFile(ctx, file.path, file.info, file.before, file.after); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+
+// Hold the home lock across planning and committing every startup file.
+func withShellFiles(name string, write bool, edit func([]shellFile) error) error {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return result, errors.New("set HOME to an absolute path before configuring your shell")
+		return errors.New("set HOME to an absolute path before configuring your shell")
 	}
-	if command != "status" {
+	if write {
 		dir, err := os.Open(home)
 		if err != nil {
-			return result, errors.New("cannot open home directory for shell configuration")
+			return errors.New("cannot open home directory for shell configuration")
 		}
 		defer dir.Close()
 		if unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-			return result, errors.New("cannot lock home directory for shell configuration, retry later")
+			return errors.New("cannot lock home directory for shell configuration, retry later")
 		}
 	}
 	files, err := shellFiles(home, name)
 	if err != nil {
-		return result, err
+		return err
 	}
-	launcher, err := shellLauncher()
-	if err != nil {
-		return result, err
-	}
-	for i := range files {
-		status, err := files[i].plan(command, launcher, replacePython)
-		if err != nil {
-			return shellStatus{}, err
-		}
-		if i == 0 {
-			result = status
-		} else if status.Changed {
-			result.Changed = true
-		}
-	}
-	for _, file := range files {
-		if file.after != nil {
-			if err := writeShellFile(ctx, file.path, file.info, file.before, file.after); err != nil {
-				return shellStatus{}, err
-			}
-		}
-	}
-	return result, nil
+	return edit(files)
 }

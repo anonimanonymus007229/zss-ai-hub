@@ -26,7 +26,9 @@ Usage: zai [command]
   --version                             Show the ZAI version
   init [--json]                         Initialize the catalog and first-run shell integration
   dashboard                             Manage Codex and AGY profiles in a terminal
-  doctor [--report] [--json]            Check provider, desktop, and storage dependencies
+  doctor [--fix] [--report] [--json]    Check the installation, PATH and shell integration
+      --fix repairs managed Bash/Zsh entries and creates a missing default Codex home.
+      Existing startup files are backed up first. Open a new terminal after repairs.
   providers [--json]                    List providers
   providers --paths|--detect [--json]   Show saved paths or verify installed CLIs
   providers codex|agy --path FILE|--auto [--json]
