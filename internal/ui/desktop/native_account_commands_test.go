@@ -287,3 +287,11 @@ func TestEmbeddedAntigravityIconLoads(t *testing.T) {
 		t.Fatalf("unexpected antigravity icon size: %v", op.Size())
 	}
 }
+
+func TestLoginFailureAccountIneligibleMessage(t *testing.T) {
+	req := accountRequest{kind: "login", provider: "antigravity", name: "alexveird32", method: "paste"}
+	got := req.failure(errAccountIneligible)
+	if !strings.Contains(got, "not eligible for Antigravity") {
+		t.Fatalf("unexpected failure message: %q", got)
+	}
+}

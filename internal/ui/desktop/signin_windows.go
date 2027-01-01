@@ -75,8 +75,12 @@ func signInCommand(ctx context.Context, executable string, args []string) ([]byt
 		return nil, ctx.Err()
 	}
 	if waitErr != nil || !json.Valid(stdout.data.Bytes()) {
-		if msg := stderr.data.String(); strings.Contains(msg, "profile ") && strings.Contains(msg, "already exists") {
+		msg := stderr.data.String()
+		if strings.Contains(msg, "profile ") && strings.Contains(msg, "already exists") {
 			return nil, errProfileExists
+		}
+		if strings.Contains(strings.ToLower(msg), "not eligible for antigravity") {
+			return nil, errAccountIneligible
 		}
 		return nil, errors.New("sign-in did not complete")
 	}

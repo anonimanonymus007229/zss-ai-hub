@@ -130,6 +130,8 @@ func (a accountRequest) failure(err error) string {
 		return "Could not open a sign-in terminal. Launch ZAI Desktop from a terminal and try again."
 	case a.interactive() && errors.Is(err, errProfileExists):
 		return "That profile name is already in use. Removed profiles still reserve their names — choose another name or restore it."
+	case a.interactive() && errors.Is(err, errAccountIneligible):
+		return "This Google account is not eligible for Antigravity in its current location."
 	case a.kind == "relogin" && a.provider == "codex":
 		return "Use the original Codex account and check the assigned network route before retrying."
 	case a.kind == "relogin":
@@ -163,6 +165,7 @@ func (a accountRequest) failure(err error) string {
 
 var errNoSignInTerminal = errors.New("sign-in terminal unavailable")
 var errProfileExists = errors.New("profile already exists")
+var errAccountIneligible = errors.New("account ineligible for Antigravity")
 
 func weeklySummary(raw []byte) (string, error) {
 	var report struct {
